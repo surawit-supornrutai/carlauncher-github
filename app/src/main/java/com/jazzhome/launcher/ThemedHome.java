@@ -433,6 +433,7 @@ final class ThemedHome {
         CarView v = new CarView(a, accent == INK ? 0xFFE5203B : accent, side, false);
         v.setContentDescription("โหมดสนามแข่ง");
         v.setOnClickListener(k -> a.race());
+        live.add(() -> v.roll(a.rolling()));
         put(v, x, y, w, h);
     }
 

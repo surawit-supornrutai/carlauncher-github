@@ -21,5 +21,6 @@ final class Prefs {
     static String obd(Context c) { return of(c).getString("obd", ""); }
     /** 0 clear, 1 medium, 2 nearly solid. */
     static int glass(Context c) { return of(c).getInt("glass", 1); }
+    static boolean spin(Context c) { return of(c).getBoolean("spin", true); }
     static boolean fullScreen(Context c) { return of(c).getBoolean("full", true); }
 }

@@ -10,20 +10,25 @@ import android.graphics.PorterDuffColorFilter;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
-import android.view.View;
+import android.widget.FrameLayout;
 
-/** The Jazz from one of three sides. Its trim follows the theme colour. */
-final class CarView extends View {
+/** The Jazz from one of three sides. Its trim follows the theme colour and its wheels follow the speed. */
+final class CarView extends FrameLayout {
     static final int FRONT = 0, SIDE = 1, REAR = 2;
     private static final int[][] ART = {
         { R.drawable.jazz_body, R.drawable.jazz_accent }, { R.drawable.jazz_side_body, R.drawable.jazz_side_accent }, { R.drawable.jazz_rear_body, R.drawable.jazz_rear_accent } };
     private static final Bitmap[][] LOADED = new Bitmap[3][2]; // shared: each is a few megabytes
+
+    /** The part of the drawing's sheet that each picture shows: left, top, width. */
+    private static final float[][] SHEET = { { 15, 28, 1680 }, { 20, 20, 1560 }, { 26, 26, 1040 } };
 
     private final Bitmap body, trim;
     private final Paint pic = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG), tint = new Paint(pic), light = new Paint(), shade = new Paint();
     private final RectF at = new RectF();
     private final int color;
     private final boolean glow;
+    private final int side;
+    private final WheelView[] wheels;
 
     CarView(Context c, int color) { this(c, color, FRONT, true); }
 
@@ -31,9 +36,15 @@ final class CarView extends View {
         super(c);
         this.color = color;
         this.glow = glow;
+        this.side = side;
+        setWillNotDraw(false);
         for (int i = 0; i < 2; i++) if (LOADED[side][i] == null) LOADED[side][i] = BitmapFactory.decodeResource(getResources(), ART[side][i]);
         body = LOADED[side][0];
         trim = LOADED[side][1];
+        wheels = side == FRONT ? new WheelView[] { new WheelView(c, 974, 777, 76, 138, 3, false, false), new WheelView(c, 1588, 667, 47, 106, 2, false, false) }
+            : side == SIDE ? new WheelView[] { new WheelView(c, 324, 600, 92, 92, 0, true, false), new WheelView(c, 1312, 600, 92, 92, 0, true, false) }
+            : new WheelView[] { new WheelView(c, 124, 978, 60, 60, 0, false, true), new WheelView(c, 968, 978, 60, 60, 0, false, true) };
+        for (WheelView w : wheels) addView(w);
         tint.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN));
     }
 
@@ -43,6 +54,16 @@ final class CarView extends View {
         at.set((w - cw) / 2, (h - ch) / 2, (w + cw) / 2, (h + ch) / 2);
         light.setShader(new RadialGradient(w / 2f, 0, w * .5f, color & 0xFFFFFF | 0x66000000, color & 0xFFFFFF, Shader.TileMode.CLAMP));
         shade.setShader(new RadialGradient(w / 2f, 0, cw * .52f, new int[] { 0xE6000000, 0xB3000000, 0 }, new float[] { 0, .6f, 1 }, Shader.TileMode.CLAMP));
+    }
+
+    void roll(float kmh) { for (WheelView w : wheels) w.roll(kmh); }
+
+    @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+        float one = at.width() / SHEET[side][2];
+        for (WheelView w : wheels) {
+            float x = at.left + (w.x - SHEET[side][0]) * one, y = at.top + (w.y - SHEET[side][1]) * one, half = Math.max(w.rx, w.ry) * one;
+            w.layout(Math.round(x - half), Math.round(y - half), Math.round(x + half), Math.round(y + half));
+        }
     }
 
     @Override protected void onDraw(Canvas c) {

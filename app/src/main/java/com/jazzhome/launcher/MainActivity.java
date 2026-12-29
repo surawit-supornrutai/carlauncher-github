@@ -54,6 +54,7 @@ public class MainActivity extends Activity {
     private Runnable back;       // where Back goes from the open page; null is the home screen
     private final List<Runnable> live = new ArrayList<>(); // numbers on the open page that change while driving
     private GaugeView gauge;
+    private CarView jazz;
     private TextView time, date, temp, sky, dust, dustNote, song, singer, km, tripTime, average, cost, chipA, chipB;
     private ImageView cover, play;
     private Object coverShown;
@@ -156,10 +157,10 @@ public class MainActivity extends Activity {
 
         LinearLayout middle = row();
         middle.addView(leftColumn(), new LinearLayout.LayoutParams(px(480), -1));
-        CarView car = new CarView(this, color);
-        car.setContentDescription("โหมดสนามแข่ง");
-        car.setOnClickListener(v -> race());
-        middle.addView(car, new LinearLayout.LayoutParams(0, -1, 1));
+        jazz = new CarView(this, color);
+        jazz.setContentDescription("โหมดสนามแข่ง");
+        jazz.setOnClickListener(v -> race());
+        middle.addView(jazz, new LinearLayout.LayoutParams(0, -1, 1));
         middle.addView(rightColumn(), new LinearLayout.LayoutParams(px(480), -1));
         LinearLayout.LayoutParams mid = new LinearLayout.LayoutParams(-1, 0, 1);
         mid.setMargins(0, px(14), 0, px(26));
@@ -362,6 +363,7 @@ public class MainActivity extends Activity {
         put(date, "วัน" + DAYS[now.get(Calendar.DAY_OF_WEEK) - 1] + "ที่ " + now.get(Calendar.DAY_OF_MONTH) + " " + MONTHS[now.get(Calendar.MONTH)]);
 
         boolean fresh = Drive.fresh() && Drive.last.hasSpeed();
+        jazz.roll(rolling());
         gauge.show(fresh ? (Integer) TripMeter.shownKmh(Drive.last.getSpeed()) : null, fresh ? "RACE ›" : gpsNote());
 
         TripMeter t = showsB() ? Drive.b : Drive.a;
@@ -428,6 +430,8 @@ public class MainActivity extends Activity {
     // ---- what the templates ask for ----
 
     Integer speed() { return Drive.fresh() && Drive.last.hasSpeed() ? (Integer) TripMeter.shownKmh(Drive.last.getSpeed()) : null; }
+    /** The speed for the wheels: they rest behind an open page. */
+    float rolling() { Integer v = speed(); return v == null || sheet != null || !Prefs.spin(this) ? 0 : v; }
     void speedTap() { if (located() && gpsOn()) race(); else fixLocation(); }
     void allApps() { apps("แอปทั้งหมด", a -> open(Shortcut.launch(a.component))); }
 
@@ -1138,6 +1142,8 @@ public class MainActivity extends Activity {
         String[] glass = { "ใส", "กลาง", "ทึบ" };
         int level = Prefs.glass(this);
         option(list, "กระจก: " + glass[level], "ใสสวยตอนกลางคืน ทึบอ่านง่ายตอนแดดจ้า", v -> { Prefs.of(this).edit().putInt("glass", (level + 1) % 3).apply(); build(); settings(); });
+        boolean spin = Prefs.spin(this);
+        option(list, "ล้อหมุนตามความเร็ว: " + (spin ? "เปิด" : "ปิด"), "ถ้าจอกระตุกให้ปิด", v -> { Prefs.of(this).edit().putBoolean("spin", !spin).apply(); again(this::settings); });
         option(list, "ดูแลรถ", "จดเติมน้ำมัน ตั้งเตือนน้ำมันเครื่อง ภาษี ประกัน", v -> { care(); back = this::settings; });
         option(list, "ข้อมูลเครื่องยนต์ (OBD2)", "รอบเครื่อง อุณหภูมิน้ำ แบตเตอรี่ ต้องมีตัวอ่าน", v -> { engine(); back = this::settings; });
         option(list, "สำรองข้อมูล", "เก็บทริป ประวัติ และการตั้งค่าเป็นไฟล์", v -> { backup(); back = this::settings; });
@@ -1156,7 +1162,7 @@ public class MainActivity extends Activity {
         option(list, "ตั้งค่าของเครื่อง", "Wi-Fi, Bluetooth, เสียง", v -> open(new Intent(Settings.ACTION_SETTINGS)));
 
         TextView about = text(26, DIM, false);
-        about.setText("Jazz Home 1.4 · อากาศและฝุ่น: Open-Meteo.com (ค่าจากแบบจำลอง ไม่ใช่สถานีวัด)\nส่งตำแหน่งแบบปัดเศษราว 11 กม. ให้ Open-Meteo เท่านั้น ข้อมูลทริปอยู่ในเครื่อง · ไม่เกี่ยวข้องกับ Honda");
+        about.setText("Jazz Home 1.5 · อากาศและฝุ่น: Open-Meteo.com (ค่าจากแบบจำลอง ไม่ใช่สถานีวัด)\nส่งตำแหน่งแบบปัดเศษราว 11 กม. ให้ Open-Meteo เท่านั้น ข้อมูลทริปอยู่ในเครื่อง · ไม่เกี่ยวข้องกับ Honda");
         about.setPadding(px(36), px(30), px(36), 0);
         list.addView(about);
     }
