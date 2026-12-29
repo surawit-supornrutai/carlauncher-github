@@ -13,6 +13,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.location.LocationManager;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -47,7 +48,7 @@ public class MainActivity extends Activity {
     private float unit = 1;      // one design pixel of a 1920x1080 screen
     private int color;
     private boolean asked;
-    private Music music;
+    Music music;
     private View sheet;
     private int sheetNumber;
     private Runnable back;       // where Back goes from the open page; null is the home screen
@@ -56,11 +57,15 @@ public class MainActivity extends Activity {
     private TextView time, date, temp, sky, dust, dustNote, song, singer, km, tripTime, average, cost, chipA, chipB;
     private ImageView cover, play;
     private Object coverShown;
+    private ThemedHome themed;   // null while the classic home screen is used
+    private float windowLight = -1;
+    private CarData car;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         music = new Music(this);
         Drive.load(this);
+        car = new CarData(this, () -> { if (time != null || themed != null) refresh(); });
         root = new FrameLayout(this) {
             @Override protected void onSizeChanged(int w, int h, int ow, int oh) { post(MainActivity.this::build); }
         };
@@ -74,11 +79,12 @@ public class MainActivity extends Activity {
         bars();
         if (located()) startDrive();
         else if (!asked) { asked = true; askLocation(); }
+        car.start();
         clock.removeCallbacks(tick);
         clock.post(tick);
     }
 
-    @Override protected void onPause() { clock.removeCallbacks(tick); Drive.save(this); super.onPause(); }
+    @Override protected void onPause() { clock.removeCallbacks(tick); car.stop(); Drive.save(this); super.onPause(); }
     @Override public void onWindowFocusChanged(boolean has) { super.onWindowFocusChanged(has); if (has) bars(); }
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); closeSheet(); } // the Home key
     @Override public void onBackPressed() { if (sheet != null) leave(); else if (!isHome()) moveTaskToBack(true); }
@@ -115,17 +121,26 @@ public class MainActivity extends Activity {
 
     // ---- the home screen ----
 
-    private void build() {
+    void build() {
         int w = root.getWidth(), h = root.getHeight();
         if (w == 0 || h == 0) return;
         unit = Math.min(w / 1920f, h / 1080f);
         color = Prefs.color(this);
         coverShown = this;
+        themed = null;
+        time = null;
         sheet = null;
         back = null;
         live.clear();
         root.removeAllViews();
 
+        int template = Prefs.template(this);
+        if (template > 0) {
+            themed = new ThemedHome(this, template, w, h);
+            root.addView(themed.view(), new FrameLayout.LayoutParams(-1, -1));
+            refresh();
+            return;
+        }
         LinearLayout page = column();
         page.setPadding(px(36), px(28), px(36), px(30));
         page.addView(topRow(), new LinearLayout.LayoutParams(-1, px(130)));
@@ -206,7 +221,7 @@ public class MainActivity extends Activity {
         return c;
     }
 
-    private void musicCard() {
+    void musicCard() {
         if (!music.allowed) {
             toast("เปิดสวิตช์ Jazz Home เพื่อให้แสดงชื่อเพลง");
             open(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
@@ -271,8 +286,8 @@ public class MainActivity extends Activity {
         long min = ms / 60_000;
         return min < 60 ? min + " นาที" : String.format(Locale.US, "%d:%02d ชม.", min / 60, min % 60);
     }
-    private static String far(double km) { return String.format(Locale.US, "%,.1f กม.", km); }
-    private static String baht(double v) { return v < 0 ? "ยังไม่ตั้ง" : String.format(Locale.US, "%,.0f บาท", v); }
+    static String far(double km) { return String.format(Locale.US, "%,.1f กม.", km); }
+    static String baht(double v) { return v < 0 ? "ยังไม่ตั้ง" : String.format(Locale.US, "%,.0f บาท", v); }
 
     private TextView fact(LinearLayout into, String label) {
         LinearLayout c = column();
@@ -287,6 +302,7 @@ public class MainActivity extends Activity {
         LinearLayout r = row();
         r.addView(dockKey("แอปทั้งหมด", R.drawable.ic_apps, null, v -> apps("แอปทั้งหมด", a -> open(Shortcut.launch(a.component))), null), weighted(1, 0));
         for (Shortcut s : Shortcut.ALL) {
+            if (s.id.startsWith("extra")) continue;
             Drawable own = null;
             String label = s.label;
             ComponentName n = s.picked(this);
@@ -316,15 +332,21 @@ public class MainActivity extends Activity {
         return c;
     }
 
-    private void tap(Shortcut s) {
+    void tap(Shortcut s) {
         Intent i = s.intent(this);
         if (i == null) choose(s); else open(i);
     }
 
-    private void choose(Shortcut s) { apps("เลือกแอปสำหรับปุ่ม “" + s.label + "”", a -> { s.pick(this, a.component); build(); }); }
+    void choose(Shortcut s) { apps("เลือกแอปสำหรับปุ่ม “" + s.label + "”", a -> { s.pick(this, a.component); build(); }); }
 
     void refresh() {
-        if (time == null) return;
+        Weather.maybeLoad(Drive.last);
+        music.refresh();
+        if (themed != null) themed.refresh(); else if (time != null) classic();
+        for (Runnable update : live) update.run();
+    }
+
+    private void classic() {
         Calendar now = Calendar.getInstance();
         put(time, String.format(Locale.US, "%d:%02d", now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE)));
         put(date, "วัน" + DAYS[now.get(Calendar.DAY_OF_WEEK) - 1] + "ที่ " + now.get(Calendar.DAY_OF_MONTH) + " " + MONTHS[now.get(Calendar.MONTH)]);
@@ -337,16 +359,13 @@ public class MainActivity extends Activity {
         put(tripTime, hours(t.movingMs));
         put(average, String.valueOf(t.averageKmh()));
         put(cost, baht(Fuel.cost(this, t.km())));
-        for (Runnable update : live) update.run();
 
-        Weather.maybeLoad(Drive.last);
         put(temp, Weather.temperature == null ? "" : Weather.temperature + "°");
         put(sky, Weather.code == null ? "" : Weather.words(Weather.code));
         put(dust, Weather.pm25 == null ? "" : "PM2.5  " + Weather.pm25);
         put(dustNote, Weather.pm25 == null ? "" : Weather.dustWords(Weather.pm25));
         if (Weather.pm25 != null) dustNote.setTextColor(Weather.dustColor(Weather.pm25));
 
-        music.refresh();
         put(song, !music.allowed ? "แตะเพื่อแสดงชื่อเพลง" : music.title != null ? music.title : music.playing ? "กำลังเล่น" : "ยังไม่มีเพลง");
         put(singer, !music.allowed ? "ต้องเปิดสิทธิ์ครั้งเดียว" : music.artist != null ? music.artist : "");
         Object want = music.cover == null ? "none" : music.cover.getGenerationId();
@@ -384,7 +403,7 @@ public class MainActivity extends Activity {
         return c;
     }
 
-    private void closeSheet() { if (sheet != null) root.removeView(sheet); sheet = null; back = null; live.clear(); }
+    private void closeSheet() { if (sheet != null) root.removeView(sheet); windowLight(windowLight); sheet = null; back = null; live.clear(); }
     private void leave() { Runnable to = back; closeSheet(); if (to != null) to.run(); }
 
     private LinearLayout scrolling(LinearLayout page) {
@@ -396,9 +415,275 @@ public class MainActivity extends Activity {
         return list;
     }
 
+    // ---- what the templates ask for ----
+
+    Integer speed() { return Drive.fresh() && Drive.last.hasSpeed() ? (Integer) TripMeter.shownKmh(Drive.last.getSpeed()) : null; }
+    void speedTap() { if (located() && gpsOn()) race(); else fixLocation(); }
+    void allApps() { apps("แอปทั้งหมด", a -> open(Shortcut.launch(a.component))); }
+
+    String appName(String pkg) {
+        try { return String.valueOf(getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg, 0))); }
+        catch (PackageManager.NameNotFoundException e) { return "กำลังเล่น"; }
+    }
+
+    String date(boolean year) {
+        Calendar n = Calendar.getInstance();
+        String d = DAYS[n.get(Calendar.DAY_OF_WEEK) - 1] + (year ? "ที่ " : " ") + n.get(Calendar.DAY_OF_MONTH) + " " + MONTHS[n.get(Calendar.MONTH)];
+        return year ? "วัน" + d + " " + (n.get(Calendar.YEAR) + 543) : d;
+    }
+
+    String heading() {
+        if (Float.isNaN(Drive.heading)) return "ทิศจะขึ้นเมื่อรถวิ่ง";
+        String[] n = { "เหนือ", "ตะวันออกเฉียงเหนือ", "ตะวันออก", "ตะวันออกเฉียงใต้", "ใต้", "ตะวันตกเฉียงใต้", "ตะวันตก", "ตะวันตกเฉียงเหนือ" };
+        return n[Math.round(Drive.heading / 45) % 8] + " " + Math.round(Drive.heading) % 360 + "°";
+    }
+
+    static String hhmm(long at) {
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(at);
+        return String.format(Locale.US, "%d:%02d", c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE));
+    }
+
+    boolean muted() { AudioManager m = getSystemService(AudioManager.class); return m.isStreamMute(AudioManager.STREAM_MUSIC) || m.getStreamVolume(AudioManager.STREAM_MUSIC) == 0; }
+    int loudness() { return getSystemService(AudioManager.class).getStreamVolume(AudioManager.STREAM_MUSIC); }
+    void louder(boolean up) { volume(up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER); }
+    void toggleMute() {
+        if (!muted()) { volume(AudioManager.ADJUST_MUTE); return; }
+        volume(AudioManager.ADJUST_UNMUTE);
+        if (muted()) volume(AudioManager.ADJUST_RAISE); // it was turned down to nothing, not muted
+    }
+    private void volume(int how) {
+        try { getSystemService(AudioManager.class).adjustStreamVolume(AudioManager.STREAM_MUSIC, how, 0); }
+        catch (SecurityException e) { toast("เครื่องไม่ให้ปรับเสียงตอนนี้"); } // Do not disturb
+    }
+
+    /** A video beside the map. Android decides whether the two may share the screen; otherwise the map is in front. */
+    void setOff() {
+        Intent map = Shortcut.find("maps").intent(this), video = Shortcut.find("video").intent(this);
+        if (map == null) { choose(Shortcut.find("maps")); return; }
+        if (video == null) { toast("ยังไม่มีแอปวิดีโอ เปิดแผนที่ให้ก่อน"); open(map); return; }
+        video.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        map.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
+        try { startActivities(new Intent[] { video, map }); } catch (RuntimeException e) { open(map); }
+    }
+
+    /** Home or work: drive there, or ask where it is the first time. */
+    void goTo(String id) {
+        String at = Prefs.of(this).getString("place_" + id, null);
+        if (at == null) { place(id); return; }
+        Intent go = new Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=" + at)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { startActivity(go); }
+        catch (RuntimeException e) { open(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:" + at + "?q=" + at)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+    }
+
+    void place(String id) {
+        String name = id.equals("home") ? "บ้าน" : "ที่ทำงาน";
+        LinearLayout list = scrolling(sheet("ตำแหน่ง" + name));
+        boolean known = Prefs.of(this).contains("place_" + id);
+        option(list, "ใช้ตำแหน่งตอนนี้เป็น" + name, "กดเมื่อจอดรถอยู่ที่" + name + " เก็บไว้ในเครื่องเท่านั้น", v -> {
+            if (!Drive.fresh()) { toast("ยังไม่มีสัญญาณ GPS ลองใหม่อีกครั้ง"); return; }
+            Prefs.of(this).edit().putString("place_" + id, String.format(Locale.US, "%.6f,%.6f", Drive.last.getLatitude(), Drive.last.getLongitude())).apply();
+            closeSheet();
+            toast("บันทึก" + name + "แล้ว แตะปุ่มเพื่อนำทาง กดค้างเพื่อแก้");
+        });
+        if (known) option(list, "ลบตำแหน่ง" + name, "ปุ่มจะกลับมาถามใหม่", v -> { Prefs.of(this).edit().remove("place_" + id).apply(); closeSheet(); toast("ลบแล้ว"); });
+        option(list, "เปิดแผนที่", "ค้นหาเส้นทางเอง", v -> tap(Shortcut.find("maps")));
+    }
+
+    /** Black, because an app may not switch the panel off. */
+    void rest() {
+        closeSheet();
+        FrameLayout f = new FrameLayout(this);
+        f.setBackgroundColor(Color.BLACK);
+        TextView t = text(120, 0xFF3A3F48, false);
+        t.setGravity(Gravity.CENTER);
+        f.addView(t, new FrameLayout.LayoutParams(-1, -1));
+        f.setOnClickListener(v -> closeSheet());
+        root.addView(f, new FrameLayout.LayoutParams(-1, -1));
+        sheet = f;
+        sheetNumber++;
+        live.add(() -> put(t, hhmm(System.currentTimeMillis())));
+        android.view.WindowManager.LayoutParams p = getWindow().getAttributes();
+        p.screenBrightness = .01f;
+        getWindow().setAttributes(p);
+        refresh();
+    }
+
+    /** -1 follows the unit's own setting. */
+    private void windowLight(float v) {
+        windowLight = v;
+        android.view.WindowManager.LayoutParams p = getWindow().getAttributes();
+        if (p.screenBrightness == v) return;
+        p.screenBrightness = v;
+        getWindow().setAttributes(p);
+    }
+
+    private int light() {
+        if (windowLight >= 0) return Math.round(windowLight * 100);
+        return Math.round(Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128) / 2.55f);
+    }
+
+    private void light(int step) {
+        int v = Math.max(10, Math.min(100, Math.round((light() + step) / 10f) * 10));
+        if (Settings.System.canWrite(this)) {
+            windowLight(-1);
+            Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+            Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, Math.round(v * 2.55f));
+        } else windowLight(v / 100f);
+    }
+
+    void soundAndLight() {
+        LinearLayout list = scrolling(sheet("เสียงและแสงจอ"));
+        AudioManager m = getSystemService(AudioManager.class);
+        stepper(list, "เสียง", () -> volume(AudioManager.ADJUST_LOWER), () -> volume(AudioManager.ADJUST_RAISE),
+            () -> muted() ? "ปิดเสียง" : m.getStreamVolume(AudioManager.STREAM_MUSIC) + " / " + m.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+        stepper(list, "แสงจอ", () -> light(-10), () -> light(10), () -> light() + "%");
+        option(list, "อีควอไลเซอร์", "เปิดหน้าปรับเสียงของเครื่อง ถ้ามี", v -> {
+            Intent eq = new Intent(android.media.audiofx.AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).putExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, 0);
+            try { startActivityForResult(eq, 2); } catch (RuntimeException e) { open(new Intent(Settings.ACTION_SOUND_SETTINGS)); }
+        });
+        if (!Settings.System.canWrite(this)) option(list, "ให้ปรับแสงได้ทุกแอป", "ตอนนี้ปรับได้เฉพาะตอนอยู่ใน Jazz Home แตะเพื่อเปิดสิทธิ์",
+            v -> open(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + getPackageName()))));
+        refresh();
+    }
+
+    private void stepper(LinearLayout list, String name, Runnable less, Runnable more, java.util.function.Supplier<String> now) {
+        LinearLayout r = row();
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setBackground(shape(CARD, 30));
+        r.setPadding(px(36), px(22), px(24), px(22));
+        TextView n = text(38, TEXT, false), v = text(46, TEXT, true);
+        n.setText(name);
+        v.setGravity(Gravity.CENTER);
+        r.addView(n, new LinearLayout.LayoutParams(0, -2, 1));
+        r.addView(padKey("−", KEY, k -> { less.run(); refresh(); }), new LinearLayout.LayoutParams(px(170), px(120)));
+        r.addView(v, new LinearLayout.LayoutParams(px(260), -2));
+        r.addView(padKey("+", KEY, k -> { more.run(); refresh(); }), new LinearLayout.LayoutParams(px(170), px(120)));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.topMargin = px(16);
+        list.addView(r, p);
+        live.add(() -> put(v, now.get()));
+    }
+
+    // ---- choosing a template ----
+
+    void templates() {
+        LinearLayout page = sheet("เลือกหน้าตา");
+        int mine = sheetNumber;
+        LinearLayout list = scrolling(page);
+        int across = 3, w = (root.getWidth() - px(120) - px(24) * (across - 1)) / across, h = w * root.getHeight() / root.getWidth();
+        LinearLayout r = null;
+        for (int i = 0; i < ThemedHome.NAMES.length; i++) {
+            int k = i;
+            if (i % across == 0) { r = row(); list.addView(r); }
+            LinearLayout c = column();
+            boolean on = i == Prefs.template(this);
+            c.setBackground(button(on ? Prefs.color(this) : CARD, 24));
+            c.setPadding(px(8), px(8), px(8), px(4));
+            ImageView pic = new ImageView(this);
+            pic.setScaleType(ImageView.ScaleType.FIT_XY);
+            pic.setBackground(shape(KEY, 18));
+            pic.setClipToOutline(true);
+            c.addView(pic, new LinearLayout.LayoutParams(-1, h));
+            TextView t = line(32, TEXT, on);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(0, px(8), 0, px(10));
+            t.setText(ThemedHome.NAMES[i] + (on ? " ✓" : ""));
+            c.addView(t, new LinearLayout.LayoutParams(-1, -2));
+            c.setOnClickListener(v -> { Prefs.of(this).edit().putInt("template", k).apply(); build(); });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, -2);
+            p.leftMargin = i % across == 0 ? 0 : px(24);
+            p.bottomMargin = px(24);
+            r.addView(c, p);
+            // One picture at a time, so the page opens at once on a slow unit.
+            clock.postDelayed(() -> { if (sheet == page && mine == sheetNumber) pic.setImageBitmap(preview(k, w, h)); }, 30L * (i + 1));
+        }
+    }
+
+    /** The real template, drawn small. */
+    private android.graphics.Bitmap preview(int k, int w, int h) {
+        View v;
+        if (k > 0) v = new ThemedHome(this, k, w, h).view();
+        else {
+            LinearLayout old = row();
+            old.setBackgroundColor(BG);
+            old.addView(new CarView(this, Prefs.color(this)), new LinearLayout.LayoutParams(0, -1, 2));
+            GaugeView g = new GaugeView(this, Prefs.color(this));
+            g.show(64, "");
+            old.addView(g, new LinearLayout.LayoutParams(0, -1, 1));
+            v = old;
+        }
+        v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY));
+        v.layout(0, 0, w, h);
+        android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+        v.draw(new android.graphics.Canvas(b));
+        return b;
+    }
+
+    // ---- what this head unit shares ----
+
+    /** One page to photograph: it says which kind of unit this is and whether car data can be read. */
+    void carInfo() {
+        LinearLayout list = scrolling(sheet("ตรวจข้อมูลรถ"));
+        TextView[] unit = record(list, "จอ");
+        unit[0].setText(android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + " · " + android.os.Build.HARDWARE + " · Android " + android.os.Build.VERSION.RELEASE + " (API " + android.os.Build.VERSION.SDK_INT + ")");
+        StringBuilder found = new StringBuilder();
+        for (String p : new String[] { CarData.PACKAGE, "com.syu.ms", "com.syu.canbus", "com.microntek.canbus", "com.microntek.controlinfo", "com.ts.MainUI", "com.ts.can", "com.tw.carinfoservice", "com.xygala.canbus", "com.zjinnova.zlink" })
+            if (installed(p)) found.append(found.length() == 0 ? "" : ", ").append(p);
+        record(list, "ระบบข้อมูลรถที่พบ")[0].setText(found.length() == 0 ? "ไม่พบตัวที่รู้จัก" : found);
+        record(list, "รหัสกล่อง CANBUS")[0].setText(CarData.box(this) == 0 ? "ไม่มี" : String.format(Locale.US, "0x%08X%s", CarData.box(this), CarData.known(this) ? " (รองรับ)" : " (ยังไม่รองรับ)"));
+        TextView[] state = record(list, "ค่าจากรถ");
+        live.add(() -> put(state[0], !CarData.known(this) ? "อ่านไม่ได้ในจอนี้" : !car.connected() ? "กำลังเชื่อมต่อ" : car.trip < 0 && car.average < 0 ? "เชื่อมต่อแล้ว รอค่าจากรถ"
+            : "ทริป A " + (car.trip > 0 ? far(car.trip) : "-") + " · เฉลี่ย " + (car.average > 0 ? String.format(Locale.US, "%.1f กม./ลิตร", car.average) : "-")));
+        TextView[] gps = record(list, "GPS");
+        live.add(() -> put(gps[0], Drive.fresh() ? String.format(Locale.US, "มีสัญญาณ คลาดเคลื่อน ±%.0f เมตร", Drive.last.getAccuracy()) : gpsNote()));
+        empty(list, "ถ่ายรูปหน้านี้ส่งมา เพื่อดูว่าจอนี้อ่านค่าอะไรจากรถได้ หน้านี้อ่านอย่างเดียว ไม่ส่งคำสั่งไปที่รถ");
+        refresh();
+    }
+
+    private boolean installed(String p) {
+        try { getPackageManager().getPackageInfo(p, 0); return true; } catch (PackageManager.NameNotFoundException e) { return false; }
+    }
+
+    private void licences() {
+        LinearLayout list = scrolling(sheet("สัญญาอนุญาต"));
+        try (java.util.Scanner in = new java.util.Scanner(getResources().openRawResource(R.raw.licences), "UTF-8").useDelimiter("\\A")) { empty(list, in.hasNext() ? in.next() : ""); }
+        back = this::settings;
+    }
+
+    // ---- looking after the car ----
+
+    void care() {
+        LinearLayout list = scrolling(sheet("ดูแลรถ"));
+        option(list, "จดเติมน้ำมัน", "ใส่จำนวนลิตรและจำนวนเงิน ราคาต่อลิตรจะอัปเดตให้เอง", v ->
+            keypad("เติมกี่ลิตร", 0, 100, this::care, l ->
+                keypad("กี่บาท", 0, 9999, this::care, b -> { Care.fill(this, l, b); care(); toast("บันทึกแล้ว"); })));
+        option(list, "ทริปและค่าน้ำมัน", "ทริป A/B ประวัติ ราคาน้ำมัน", v -> { trips(); back = this::care; });
+
+        heading(list, "ตั้งเตือน");
+        for (int i = 0; i < Care.IDS.length; i++) {
+            int k = i;
+            option(list, Care.NAMES[i] + ": " + Care.words(this, i), Care.left(this, i) == null ? "แตะเพื่อตั้ง" : "แตะเพื่อตั้งใหม่ กดค้างเพื่อลบ", v ->
+                keypad(Care.NAMES[k] + (Care.byKm(k) ? " อีกกี่ กม." : " อีกกี่วัน"), 0, Care.byKm(k) ? 99999 : 999, this::care, n -> { Care.remind(this, k, n); care(); }));
+            list.getChildAt(list.getChildCount() - 1).setOnLongClickListener(v -> { Care.forget(this, k); care(); return true; });
+        }
+        empty(list, "ระยะทางนับจากที่ Jazz Home วัดได้ ไม่ใช่เลขไมล์ของรถ");
+
+        heading(list, "ประวัติเติมน้ำมัน");
+        List<Care.Fill> fills = Care.fills(this);
+        for (int i = 0; i < fills.size(); i++) {
+            Care.Fill f = fills.get(i);
+            double rate = Care.kmPerLitre(fills, i);
+            TextView[] t = record(list, day(f.at));
+            t[0].setText(String.format(Locale.US, "%.2f ลิตร · %.2f บาท/ลิตร", f.litres, f.baht / f.litres) + (rate > 0 ? String.format(Locale.US, " · %.1f กม./ลิตร ถ้าเติมเต็มถังทั้งสองครั้ง", rate) : ""));
+            t[1].setText(baht(f.baht));
+        }
+        if (fills.isEmpty()) empty(list, "ยังไม่มีรายการ");
+    }
+
     // ---- race display ----
 
-    private String gpsNote() { return !located() ? "แตะเพื่ออนุญาตตำแหน่ง" : !gpsOn() ? "แตะเพื่อเปิด GPS" : "กำลังหาสัญญาณ GPS"; }
+    String gpsNote() { return !located() ? "แตะเพื่ออนุญาตตำแหน่ง" : !gpsOn() ? "แตะเพื่อเปิด GPS" : "กำลังหาสัญญาณ GPS"; }
 
     void race() {
         closeSheet();
@@ -447,6 +732,12 @@ public class MainActivity extends Activity {
             v -> keypad("ราคาน้ำมัน (บาท/ลิตร)", Fuel.PRICE, 200));
         option(list, "อัตราสิ้นเปลือง: " + (rate > 0 ? number(rate) + " กม./ลิตร" : "ยังไม่ตั้ง"), "ดูจากหน้าปัดรถ หรือระยะทาง ÷ ลิตรที่เติม",
             v -> keypad("อัตราสิ้นเปลือง (กม./ลิตร)", Fuel.RATE, 100));
+
+        if (car.trip > 0 || car.average > 0) {
+            TextView[] own = record(list, "จากตัวรถ (ทริป A ของรถ)");
+            live.add(() -> put(own[0], (car.trip > 0 ? far(car.trip) : "") + (car.average > 0 ? String.format(Locale.US, "  เฉลี่ย %.1f กม./ลิตร", car.average) : "")));
+            if (car.average > 0) option(list, "ใช้อัตราสิ้นเปลืองจากรถ", String.format(Locale.US, "%.1f กม./ลิตร", car.average), v -> { Fuel.set(this, Fuel.RATE, Math.round(car.average * 10) / 10f); trips(); });
+        }
 
         heading(list, "ประวัติรายวัน");
         if (Drive.day.meters >= 100) {
@@ -551,9 +842,13 @@ public class MainActivity extends Activity {
 
     /** Own number keys: the keyboard of many head units covers the whole screen. */
     void keypad(String title, String what, float most) {
+        keypad(title, Fuel.get(this, what), most, this::trips, n -> { Fuel.set(this, what, n); trips(); });
+    }
+
+    private void keypad(String title, float now, float most, Runnable cancel, Consumer<Float> done) {
         LinearLayout page = sheet(title);
-        back = this::trips;
-        float now = Fuel.get(this, what);
+        back = cancel;
+        int whole = String.valueOf((int) most).length();
         StringBuilder typed = new StringBuilder();
         TextView shown = text(110, now > 0 ? DIM : TEXT, true); // grey: the old number, replaced by the first key
         shown.setGravity(Gravity.CENTER);
@@ -566,7 +861,7 @@ public class MainActivity extends Activity {
                 String k = line[i];
                 r.addView(padKey(k, CARD, v -> {
                     if (k.equals("ลบ")) { if (typed.length() > 0) typed.setLength(typed.length() - 1); }
-                    else if (accepts(typed.toString(), k)) typed.append(k);
+                    else if (accepts(typed.toString(), k, whole)) typed.append(k);
                     shown.setTextColor(TEXT);
                     shown.setText(typed.length() == 0 ? "0" : typed);
                 }), weighted(1, i == 0 ? 0 : 18));
@@ -578,19 +873,17 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, px(120));
         p.setMargins(0, px(16), 0, px(36));
         page.addView(padKey("บันทึก", color, v -> {
-            if (typed.length() > 0) {
-                float n = typed.toString().equals(".") ? 0 : Float.parseFloat(typed.toString());
-                if (n <= 0 || n > most) { toast("ใส่ตัวเลขมากกว่า 0 และไม่เกิน " + number(most)); return; }
-                Fuel.set(this, what, n);
-            }
-            leave();
+            if (typed.length() == 0) { leave(); return; }
+            float n = typed.toString().equals(".") ? 0 : Float.parseFloat(typed.toString());
+            if (n <= 0 || n > most) { toast("ใส่ตัวเลขมากกว่า 0 และไม่เกิน " + number(most)); return; }
+            done.accept(n);
         }), p);
     }
 
-    static boolean accepts(String typed, String key) {
+    static boolean accepts(String typed, String key, int whole) {
         int dot = typed.indexOf('.');
         if (key.equals(".")) return dot < 0;
-        return dot < 0 ? typed.length() < 3 : typed.length() - dot <= 2;
+        return dot < 0 ? typed.length() < whole : typed.length() - dot <= 2;
     }
 
     private TextView padKey(String s, int c, View.OnClickListener tap) {
@@ -654,7 +947,7 @@ public class MainActivity extends Activity {
         LinearLayout colors = row();
         colors.setGravity(Gravity.CENTER_VERTICAL);
         TextView t = text(36, TEXT, false);
-        t.setText("สีธีม");
+        t.setText("สีธีม (แบบคลาสสิก)");
         colors.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
         for (int k : Prefs.COLORS) {
             View dot = new View(this);
@@ -671,7 +964,12 @@ public class MainActivity extends Activity {
         colors.setBackground(shape(CARD, 30));
         list.addView(colors);
 
-        option(list, "โหมดสนามแข่ง", "ความเร็ว แรง G เวลา 0-100 กราฟ (แตะที่รูปรถหรือมาตรวัดก็ได้)", v -> { race(); back = this::settings; });
+        option(list, "เลือกหน้าตา: " + ThemedHome.NAMES[Prefs.template(this)], "มี " + ThemedHome.NAMES.length + " แบบ", v -> { templates(); back = this::settings; });
+        String[] glass = { "ใส", "กลาง", "ทึบ" };
+        int level = Prefs.glass(this);
+        option(list, "กระจก: " + glass[level], "ใสสวยตอนกลางคืน ทึบอ่านง่ายตอนแดดจ้า", v -> { Prefs.of(this).edit().putInt("glass", (level + 1) % 3).apply(); build(); settings(); });
+        option(list, "ดูแลรถ", "จดเติมน้ำมัน ตั้งเตือนน้ำมันเครื่อง ภาษี ประกัน", v -> { care(); back = this::settings; });
+        option(list, "โหมดสนามแข่ง", "ความเร็ว แรง G เวลา 0-100 กราฟ (แตะที่ความเร็วก็ได้)", v -> { race(); back = this::settings; });
         option(list, "ทริปและค่าน้ำมัน", "ทริป A/B ประวัติ ราคาน้ำมัน", v -> { trips(); back = this::settings; });
         option(list, isHomeOn() ? "กลับไปใช้หน้าโฮมเดิม" : "ใช้เป็นหน้าโฮม",
             isHomeOn() ? "ปิด Jazz Home จากการเป็นหน้าโฮม" : "แนะนำให้ลองใช้จนมั่นใจก่อน", v -> switchHome());
@@ -681,10 +979,12 @@ public class MainActivity extends Activity {
             v -> open(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")));
         option(list, "สิทธิ์ของแอป", "ตำแหน่ง และ Allow restricted settings (เมนู 3 จุดมุมขวาบน)", v -> open(appPage()));
         option(list, "คืนค่าปุ่มลัด", "ให้ปุ่มด้านล่างกลับไปเป็นแบบแรก", v -> { for (Shortcut s : Shortcut.ALL) s.pick(this, null); build(); toast("คืนค่าแล้ว"); });
+        option(list, "ตรวจข้อมูลรถ", "ดูว่าจอนี้อ่านค่าอะไรจากรถได้", v -> { carInfo(); back = this::settings; });
+        option(list, "สัญญาอนุญาต", "ส่วนที่นำมาจาก CarOps (MIT)", v -> licences());
         option(list, "ตั้งค่าของเครื่อง", "Wi-Fi, Bluetooth, เสียง", v -> open(new Intent(Settings.ACTION_SETTINGS)));
 
         TextView about = text(26, DIM, false);
-        about.setText("Jazz Home 1.2 · อากาศและฝุ่น: Open-Meteo.com (ค่าจากแบบจำลอง ไม่ใช่สถานีวัด)\nส่งตำแหน่งแบบปัดเศษราว 11 กม. ให้ Open-Meteo เท่านั้น ข้อมูลทริปอยู่ในเครื่อง · ไม่เกี่ยวข้องกับ Honda");
+        about.setText("Jazz Home 1.3 · อากาศและฝุ่น: Open-Meteo.com (ค่าจากแบบจำลอง ไม่ใช่สถานีวัด)\nส่งตำแหน่งแบบปัดเศษราว 11 กม. ให้ Open-Meteo เท่านั้น ข้อมูลทริปอยู่ในเครื่อง · ไม่เกี่ยวข้องกับ Honda");
         about.setPadding(px(36), px(30), px(36), 0);
         list.addView(about);
     }
@@ -728,7 +1028,7 @@ public class MainActivity extends Activity {
 
     private Intent appPage() { return new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())); }
 
-    private void open(Intent i) {
+    void open(Intent i) {
         try { startActivity(i); }
         catch (RuntimeException e) { toast("เปิดไม่ได้ในเครื่องนี้"); } // missing, or not open to other apps
     }
@@ -737,7 +1037,7 @@ public class MainActivity extends Activity {
     private int px(float v) { return Math.round(v * unit); }
     private LinearLayout row() { return new LinearLayout(this); }
     private LinearLayout column() { LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.VERTICAL); return l; }
-    private static void put(TextView t, String s) { if (!s.contentEquals(t.getText())) t.setText(s); }
+    static void put(TextView t, String s) { if (!s.contentEquals(t.getText())) t.setText(s); }
 
     private TextView text(float size, int c, boolean strong) {
         TextView t = new TextView(this);

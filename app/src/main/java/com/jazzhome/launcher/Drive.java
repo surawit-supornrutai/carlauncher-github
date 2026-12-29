@@ -10,9 +10,11 @@ import java.util.Locale;
 
 /** The latest position and the trips, shared by the service that measures and the screen that shows. Main thread only. */
 final class Drive {
-    static final TripMeter a = new TripMeter(), b = new TripMeter(), day = new TripMeter();
+    static final TripMeter a = new TripMeter(), b = new TripMeter(), day = new TripMeter(), total = new TripMeter();
     static final RaceMeter race = new RaceMeter();
     static Location last;
+    /** The last known direction of travel, or NaN before the first drive. Standing still keeps it. */
+    static float heading = Float.NaN;
     private static final long SANE = 1_704_067_200_000L; // 2024: some GPS chips report an old date before they have a fix
     private static String dayKey = "";
     private static long lastAt, savedAt;
@@ -30,6 +32,7 @@ final class Drive {
         } else read(p, "a_", a);
         read(p, "b_", b);
         read(p, "d_", day);
+        read(p, "t_", total);
         dayKey = p.getString("day", "");
     }
 
@@ -60,6 +63,8 @@ final class Drive {
         a.add(at, v, accuracy);
         b.add(at, v, accuracy);
         day.add(at, v, accuracy);
+        total.add(at, v, accuracy);
+        if (l.hasBearing() && v > 1.5f) heading = l.getBearing();
         if (l.hasSpeed() && accuracy <= 40f) race.add(at, v, l.hasBearing() ? l.getBearing() : Float.NaN);
         // The unit can lose power at any moment, so keep the trips on disk while driving.
         if (lastAt - savedAt > 10_000) save(c);
@@ -76,7 +81,7 @@ final class Drive {
     static void save(Context c) {
         savedAt = SystemClock.elapsedRealtime();
         SharedPreferences.Editor e = c.getSharedPreferences("trip", Context.MODE_PRIVATE).edit();
-        write(e, "a_", a); write(e, "b_", b); write(e, "d_", day);
+        write(e, "a_", a); write(e, "b_", b); write(e, "d_", day); write(e, "t_", total);
         e.putString("day", dayKey).apply();
     }
 

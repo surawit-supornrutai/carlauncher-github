@@ -16,39 +16,72 @@ import org.json.JSONObject;
 /** Temperature and PM2.5 from Open-Meteo. The position is rounded to about 11 km before it leaves the car. */
 final class Weather {
     static final long EVERY_MS = 20 * 60_000L, RETRY_MS = 60_000L, OLD_MS = 2 * 60 * 60_000L;
-    static Integer temperature, code, pm25;
+    static Integer temperature, code, pm25, rain;
+    static Long sunset;
+    /** Three later moments today: hour, degrees, weather code. */
+    static int[][] next;
+
+    static final class Report { int temperature, code; Integer rain; Long sunset; int[][] next; }
+
     private static long nextAt, weatherAt, dustAt;
     private static boolean busy;
 
     static void maybeLoad(Location l) {
         long now = SystemClock.elapsedRealtime();
-        if (now - weatherAt > OLD_MS) temperature = code = null;
+        if (now - weatherAt > OLD_MS) { temperature = code = rain = null; sunset = null; next = null; }
         if (now - dustAt > OLD_MS) pm25 = null;
         if (l == null || busy || now < nextAt) return;
         busy = true;
         String at = String.format(Locale.US, "latitude=%.1f&longitude=%.1f", l.getLatitude(), l.getLongitude());
         new Thread(() -> {
-            int[] w = null;
+            Report w = null;
             Integer d = null;
-            try { w = parseWeather(get("https://api.open-meteo.com/v1/forecast?" + at + "&current=temperature_2m,weather_code")); }
+            try { w = parseWeather(get("https://api.open-meteo.com/v1/forecast?" + at + "&current=temperature_2m,weather_code&hourly=temperature_2m,weather_code,precipitation_probability&daily=sunset&forecast_days=2&timezone=auto&timeformat=unixtime")); }
             catch (IOException | JSONException ignored) { }
             try { d = parseDust(get("https://air-quality-api.open-meteo.com/v1/air-quality?" + at + "&current=pm2_5")); }
             catch (IOException | JSONException ignored) { }
-            int[] weather = w;
+            Report weather = w;
             Integer dust = d;
             new Handler(Looper.getMainLooper()).post(() -> {
                 long t = SystemClock.elapsedRealtime();
                 busy = false;
-                if (weather != null) { temperature = weather[0]; code = weather[1]; weatherAt = t; }
+                if (weather != null) { temperature = weather.temperature; code = weather.code; rain = weather.rain; sunset = weather.sunset; next = weather.next; weatherAt = t; }
                 if (dust != null) { pm25 = dust; dustAt = t; }
                 nextAt = t + (weather != null && dust != null ? EVERY_MS : RETRY_MS);
             });
         }, "weather").start();
     }
 
-    static int[] parseWeather(String json) throws JSONException {
-        JSONObject c = new JSONObject(json).getJSONObject("current");
-        return new int[] { (int) Math.round(c.getDouble("temperature_2m")), c.getInt("weather_code") };
+    static Report parseWeather(String json) throws JSONException {
+        JSONObject all = new JSONObject(json), c = all.getJSONObject("current"), h = all.optJSONObject("hourly"), d = all.optJSONObject("daily");
+        Report r = new Report();
+        r.temperature = (int) Math.round(c.getDouble("temperature_2m"));
+        r.code = c.getInt("weather_code");
+        long now = c.optLong("time");
+        if (d != null && d.optJSONArray("sunset") != null) {
+            for (int i = 0; i < d.getJSONArray("sunset").length() && r.sunset == null; i++)
+                if (d.getJSONArray("sunset").getLong(i) > now) r.sunset = d.getJSONArray("sunset").getLong(i) * 1000;
+        }
+        if (h == null) return r;
+        org.json.JSONArray at = h.getJSONArray("time"), t = h.getJSONArray("temperature_2m"), k = h.getJSONArray("weather_code"), p = h.getJSONArray("precipitation_probability");
+        int first = 0;
+        while (first + 1 < at.length() && at.getLong(first + 1) <= now) first++;
+        if (!p.isNull(first)) r.rain = p.getInt(first);
+        if (first + 6 >= at.length()) return r;
+        int[][] n = new int[3][];
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        for (int i = 0; i < 3; i++) {
+            int x = first + (i + 1) * 2;
+            if (t.isNull(x) || k.isNull(x)) return r;
+            cal.setTimeInMillis(at.getLong(x) * 1000);
+            n[i] = new int[] { cal.get(java.util.Calendar.HOUR_OF_DAY), (int) Math.round(t.getDouble(x)), k.getInt(x) };
+        }
+        r.next = n;
+        return r;
+    }
+
+    static int icon(int code) {
+        return code <= 1 ? R.drawable.ic_sun : code <= 48 ? R.drawable.ic_cloud : code >= 95 ? R.drawable.ic_storm : R.drawable.ic_rain;
     }
 
     static int parseDust(String json) throws JSONException {

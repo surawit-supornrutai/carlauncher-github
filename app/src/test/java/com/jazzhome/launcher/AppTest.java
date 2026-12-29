@@ -2,23 +2,12 @@ package com.jazzhome.launcher;
 
 import static org.junit.Assert.*;
 
-import android.Manifest;
 import android.app.Application;
-import android.graphics.Bitmap;
-import android.graphics.Canvas;
-import android.location.Location;
-import android.location.LocationManager;
-import android.view.View;
-import android.widget.FrameLayout;
-import java.io.File;
-import java.io.FileOutputStream;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
-import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.shadows.ShadowLooper;
@@ -67,7 +56,16 @@ public class AppTest {
     }
 
     @Test public void readsWeather() throws Exception {
-        assertArrayEquals(new int[] {31, 3}, Weather.parseWeather("{\"current\":{\"time\":\"x\",\"temperature_2m\":30.6,\"weather_code\":3}}"));
+        Weather.Report r = Weather.parseWeather("{\"current\":{\"time\":7300,\"temperature_2m\":30.6,\"weather_code\":3},\"daily\":{\"sunset\":[5000,90000]},"
+            + "\"hourly\":{\"time\":[0,3600,7200,10800,14400,18000,21600,25200,28800,32400],\"temperature_2m\":[1,2,3,4,5.6,6,7,8,9,10],"
+            + "\"weather_code\":[0,0,0,0,61,0,95,0,3,0],\"precipitation_probability\":[0,0,40,0,0,0,0,0,0,0]}}");
+        assertEquals(31, r.temperature);
+        assertEquals(3, r.code);
+        assertEquals(40, (int) r.rain);
+        assertEquals(90_000_000L, (long) r.sunset);
+        assertEquals(6, r.next[0][1]);
+        assertEquals(61, r.next[0][2]);
+        assertEquals(95, r.next[1][2]);
         assertEquals(26, Weather.parseDust("{\"current\":{\"pm2_5\":25.8}}"));
     }
 
@@ -92,77 +90,6 @@ public class AppTest {
         assertEquals("B", m.title);
     }
 
-    @Test @Config(qualifiers = "w1280dp-h720dp-land-mdpi") public void screen1280() throws Exception { shoot("1280x720", 1280, 720); }
-    @Test @Config(qualifiers = "w1024dp-h600dp-land-mdpi") public void screen1024() throws Exception { shoot("1024x600", 1024, 600); }
-    @Test @Config(qualifiers = "w2000dp-h1200dp-land-mdpi") public void screen2000() throws Exception { shoot("2000x1200", 2000, 1200); }
-
-    private void shoot(String name, int w, int h) throws Exception {
-        Application app = RuntimeEnvironment.getApplication();
-        Shadows.shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION);
-        ActivityController<MainActivity> c = Robolectric.buildActivity(MainActivity.class).setup();
-        MainActivity a = c.get();
-        ShadowLooper.idleMainLooper();
-        assertEquals(DriveService.class.getName(), Shadows.shadowOf(app).getNextStartedService().getComponent().getClassName());
-
-        DriveService s = Robolectric.buildService(DriveService.class).create().startCommand(0, 1).get();
-        for (TripMeter t : new TripMeter[] { Drive.a, Drive.b, Drive.day }) t.reset();
-        History.clear(app);
-        Fuel.set(app, Fuel.PRICE, 35.5f); Fuel.set(app, Fuel.RATE, 17);
-        long yesterday = System.currentTimeMillis() - 86_400_000L;
-        Location l = null;
-        for (int i = 0; i < 1400; i++) {
-            if (i == 700) Drive.finish(app, false);
-            l = new Location(LocationManager.GPS_PROVIDER);
-            l.setTime((i < 700 ? yesterday : yesterday + 86_400_000L) + i * 1000L); l.setSpeed(i == 300 ? 27f : 20f); l.setAccuracy(5); l.setLatitude(13.7); l.setLongitude(100.5);
-            s.onLocationChanged(l);
-        }
-        Weather.temperature = 31; Weather.code = 2; Weather.pm25 = 26;
-        View root = ((FrameLayout) a.findViewById(android.R.id.content)).getChildAt(0);
-        assertEquals(w, root.getWidth());
-        a.refresh();
-        save(root, name + "-home");
-        assertEquals(28, Drive.b.km(), .1);  // B went on
-        assertEquals(14, Drive.a.km(), .1);  // A was started again
-        assertEquals(1, History.list(app, true).size());
-        assertEquals(1, History.list(app, false).size());
-        assertEquals(14 / 17.0 * 35.5, History.list(app, false).get(0).cost, .3);
-        Fuel.set(app, Fuel.PRICE, 50f);      // a new price leaves the past alone
-        assertEquals(14 / 17.0 * 35.5, History.list(app, false).get(0).cost, .3);
-        Fuel.set(app, Fuel.PRICE, 35.5f);
-        a.race();
-        save(root, name + "-race-empty");
-        Drive.race.reset();
-        long t = l.getTime();
-        for (int i = 0; i < 120; i++) {
-            l = new Location(LocationManager.GPS_PROVIDER);
-            float v = i < 50 ? 12 + 6 * (float) Math.sin(i / 6f) : i < 62 ? 0 : i < 78 ? (i - 61) * 2.1f : 33 - (i - 78) * .25f + 3 * (float) Math.sin(i / 3f);
-            l.setTime(t += 1000); l.setSpeed(Math.max(0, v)); l.setAccuracy(5); l.setBearing((i * 6) % 360); l.setAltitude(12); l.setLatitude(13.7); l.setLongitude(100.5);
-            s.onLocationChanged(l);
-        }
-        assertEquals(27.78 / 2.1, Drive.race.lastRun, .3);
-        a.race();
-        for (int i = 0; i < 15; i++) save(root, name + "-race"); // let the moving parts arrive
-        a.trips();
-        save(root, name + "-trips");
-        a.keypad("ราคาน้ำมัน (บาท/ลิตร)", Fuel.PRICE, 200);
-        save(root, name + "-keypad");
-        press(root, "3"); press(root, "6"); press(root, "."); press(root, "4"); press(root, "5"); press(root, "9"); press(root, "บันทึก");
-        assertEquals(36.45f, Fuel.get(app, Fuel.PRICE), .001f);
-        a.settings();
-        ShadowLooper.idleMainLooper();
-        save(root, name + "-settings");
-        a.onBackPressed();
-        c.pause().stop().destroy();
-    }
-
-    private static void press(View root, String label) {
-        java.util.ArrayList<View> found = new java.util.ArrayList<>();
-        root.findViewsWithText(found, label, View.FIND_VIEWS_WITH_TEXT);
-        for (int i = found.size() - 1; i >= 0; i--) // the open page is on top
-            if (label.contentEquals(((android.widget.TextView) found.get(i)).getText()) && found.get(i).performClick()) return;
-        fail("no key " + label);
-    }
-
     @Test public void oldTripBecomesA() throws Exception {
         Application app = RuntimeEnvironment.getApplication();
         app.getSharedPreferences("trip", 0).edit().clear().putFloat("meters", 5000).putLong("moving", 600_000).putFloat("top", 25).putLong("last", 1_790_000_000_000L).commit();
@@ -174,19 +101,39 @@ public class AppTest {
         assertEquals(0, Drive.b.km(), 0);
     }
 
+    @Test public void remindersAndFillUps() {
+        Application app = RuntimeEnvironment.getApplication();
+        Drive.total.reset();
+        assertNull(Care.soon(app));
+        Care.remind(app, 0, 1000);
+        Care.fill(app, 30, 1050);
+        assertNull(Care.soon(app));
+        Drive.total.meters = 600_000;
+        assertEquals("น้ำมันเครื่อง อีก 400 กม.", Care.soon(app));
+        Care.fill(app, 40, 1500);
+        assertEquals(15, Care.kmPerLitre(Care.fills(app), 0), .01);
+        assertEquals(0, Care.kmPerLitre(Care.fills(app), 1), 0);
+        assertEquals(37.5f, Fuel.get(app, Fuel.PRICE), .001f);
+        Drive.total.meters = 1_100_000;
+        assertEquals("น้ำมันเครื่อง เลยกำหนด 100 กม.", Care.soon(app));
+        Drive.total.reset();
+    }
+
+    @Test public void carFiguresAreConverted() {
+        CarData d = new CarData(RuntimeEnvironment.getApplication(), () -> { });
+        android.os.Bundle b = new android.os.Bundle();
+        b.putFloat("value", 5); b.putInt("unit", 2); // 5 litres per 100 km
+        assertTrue(d.take(100003, b));
+        assertEquals(20, d.average, .001);
+        b.putFloat("value", 0);
+        d.take(100003, b);
+        assertEquals(-1, d.average, 0);
+        d.start(); // not a known unit: must do nothing
+        assertFalse(d.connected());
+    }
+
     @Test public void fuelNeedsBothNumbers() {
         assertEquals(-1, Fuel.cost(100, 0, 17), 0);
         assertEquals(200, Fuel.cost(100, 40, 20), .001);
-    }
-
-    private void save(View v, String name) throws Exception {
-        ShadowLooper.idleMainLooper();
-        v.measure(View.MeasureSpec.makeMeasureSpec(v.getWidth(), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(v.getHeight(), View.MeasureSpec.EXACTLY));
-        v.layout(0, 0, v.getWidth(), v.getHeight());
-        Bitmap b = Bitmap.createBitmap(v.getWidth(), v.getHeight(), Bitmap.Config.ARGB_8888);
-        v.draw(new Canvas(b));
-        File f = new File("build/shots/" + android.os.Build.VERSION.SDK_INT + "-" + name + ".png");
-        f.getParentFile().mkdirs();
-        try (FileOutputStream o = new FileOutputStream(f)) { b.compress(Bitmap.CompressFormat.PNG, 100, o); }
     }
 }

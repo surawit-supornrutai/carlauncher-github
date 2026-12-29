@@ -27,6 +27,7 @@ final class Music {
     boolean allowed, playing;
     String title, artist, player;
     Bitmap cover;
+    long duration; // milliseconds, 0 when the player does not say
 
     Music(Context c) { context = c; access = new ComponentName(c, MusicAccess.class); }
 
@@ -45,12 +46,14 @@ final class Music {
         changed = false;
         title = artist = player = null;
         cover = null;
+        duration = 0;
         if (c == null) return;
         player = c.getPackageName();
         MediaMetadata m = c.getMetadata();
         if (m == null) return;
         title = first(m.getString(MediaMetadata.METADATA_KEY_TITLE), m.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE));
         artist = first(m.getString(MediaMetadata.METADATA_KEY_ARTIST), m.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE));
+        duration = Math.max(0, m.getLong(MediaMetadata.METADATA_KEY_DURATION));
         cover = m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
         if (cover == null) cover = m.getBitmap(MediaMetadata.METADATA_KEY_ART);
         if (cover == null) cover = m.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
@@ -77,6 +80,20 @@ final class Music {
     }
 
     private static String first(String a, String b) { return a != null && !a.trim().isEmpty() ? a : b; }
+
+    /** How far the song is, from 0 to 1, or -1 when unknown. */
+    float progress() {
+        PlaybackState s = watched == null ? null : watched.getPlaybackState();
+        if (s == null || duration <= 0 || s.getPosition() < 0) return -1;
+        long at = s.getPosition();
+        if (s.getState() == PlaybackState.STATE_PLAYING) at += (long) ((android.os.SystemClock.elapsedRealtime() - s.getLastPositionUpdateTime()) * s.getPlaybackSpeed());
+        return Math.max(0, Math.min(1, at / (float) duration));
+    }
+
+    void seek(float to) {
+        PlaybackState s = watched == null ? null : watched.getPlaybackState();
+        if (s != null && duration > 0 && (s.getActions() & PlaybackState.ACTION_SEEK_TO) != 0) watched.getTransportControls().seekTo((long) (to * duration));
+    }
 
     void toggle() {
         MediaController c = pick();

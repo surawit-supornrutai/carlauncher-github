@@ -28,7 +28,26 @@ final class Shortcut {
         new Shortcut("phone", "โทรศัพท์", R.drawable.ic_phone, null, "com.syu.bt", "com.microntek.bluetooth", "com.tw.bt"),
         new Shortcut("radio", "วิทยุ", R.drawable.ic_radio, null, "com.syu.radio", "com.microntek.radio", "com.tw.radio", "com.android.fmradio"),
         new Shortcut("camera", "กล้อง", R.drawable.ic_camera, null),
+        new Shortcut("extra1", "เพิ่มแอป", R.drawable.ic_plus, null),
+        new Shortcut("extra2", "เพิ่มแอป", R.drawable.ic_plus, null),
     };
+
+    static Shortcut find(String id) {
+        for (Shortcut s : ALL) if (s.id.equals(id)) return s;
+        return null;
+    }
+
+    Drawable pickedIcon(Context c) {
+        ComponentName n = picked(c);
+        try { return n == null ? null : c.getPackageManager().getActivityIcon(n); }
+        catch (PackageManager.NameNotFoundException e) { return null; }
+    }
+
+    String name(Context c) {
+        ComponentName n = picked(c);
+        try { return n == null ? label : String.valueOf(c.getPackageManager().getActivityInfo(n, 0).loadLabel(c.getPackageManager())); }
+        catch (PackageManager.NameNotFoundException e) { return label; }
+    }
 
     /** The app the owner picked, or null. Forgets nothing if that app is missing for now. */
     ComponentName picked(Context c) {
