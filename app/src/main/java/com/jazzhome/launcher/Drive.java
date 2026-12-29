@@ -11,6 +11,7 @@ import java.util.Locale;
 /** The latest position and the trips, shared by the service that measures and the screen that shows. Main thread only. */
 final class Drive {
     static final TripMeter a = new TripMeter(), b = new TripMeter(), day = new TripMeter();
+    static final RaceMeter race = new RaceMeter();
     static Location last;
     private static final long SANE = 1_704_067_200_000L; // 2024: some GPS chips report an old date before they have a fix
     private static String dayKey = "";
@@ -59,6 +60,7 @@ final class Drive {
         a.add(at, v, accuracy);
         b.add(at, v, accuracy);
         day.add(at, v, accuracy);
+        if (l.hasSpeed() && accuracy <= 40f) race.add(at, v, l.hasBearing() ? l.getBearing() : Float.NaN);
         // The unit can lose power at any moment, so keep the trips on disk while driving.
         if (lastAt - savedAt > 10_000) save(c);
     }

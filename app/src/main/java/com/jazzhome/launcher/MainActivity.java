@@ -132,7 +132,10 @@ public class MainActivity extends Activity {
 
         LinearLayout middle = row();
         middle.addView(leftColumn(), new LinearLayout.LayoutParams(px(480), -1));
-        middle.addView(new CarView(this, color), new LinearLayout.LayoutParams(0, -1, 1));
+        CarView car = new CarView(this, color);
+        car.setContentDescription("โหมดสนามแข่ง");
+        car.setOnClickListener(v -> race());
+        middle.addView(car, new LinearLayout.LayoutParams(0, -1, 1));
         middle.addView(rightColumn(), new LinearLayout.LayoutParams(px(480), -1));
         LinearLayout.LayoutParams mid = new LinearLayout.LayoutParams(-1, 0, 1);
         mid.setMargins(0, px(14), 0, px(26));
@@ -216,7 +219,7 @@ public class MainActivity extends Activity {
     private View rightColumn() {
         LinearLayout c = column();
         gauge = new GaugeView(this, color);
-        gauge.setOnClickListener(v -> fixLocation());
+        gauge.setOnClickListener(v -> { if (located() && gpsOn()) race(); else fixLocation(); });
         c.addView(gauge, new LinearLayout.LayoutParams(-1, 0, 1));
 
         LinearLayout trip = column();
@@ -327,8 +330,7 @@ public class MainActivity extends Activity {
         put(date, "วัน" + DAYS[now.get(Calendar.DAY_OF_WEEK) - 1] + "ที่ " + now.get(Calendar.DAY_OF_MONTH) + " " + MONTHS[now.get(Calendar.MONTH)]);
 
         boolean fresh = Drive.fresh() && Drive.last.hasSpeed();
-        gauge.show(fresh ? (Integer) TripMeter.shownKmh(Drive.last.getSpeed()) : null,
-            fresh ? "GPS" : !located() ? "แตะเพื่ออนุญาตตำแหน่ง" : !gpsOn() ? "แตะเพื่อเปิด GPS" : "กำลังหาสัญญาณ GPS");
+        gauge.show(fresh ? (Integer) TripMeter.shownKmh(Drive.last.getSpeed()) : null, fresh ? "RACE ›" : gpsNote());
 
         TripMeter t = showsB() ? Drive.b : Drive.a;
         put(km, far(t.km()));
@@ -392,6 +394,41 @@ public class MainActivity extends Activity {
         scroll.addView(list);
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         return list;
+    }
+
+    // ---- race display ----
+
+    private String gpsNote() { return !located() ? "แตะเพื่ออนุญาตตำแหน่ง" : !gpsOn() ? "แตะเพื่อเปิด GPS" : "กำลังหาสัญญาณ GPS"; }
+
+    void race() {
+        closeSheet();
+        FrameLayout f = new FrameLayout(this);
+        f.setClickable(true);
+        RaceView view = new RaceView(this, color);
+        f.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        view.setOnClickListener(v -> { if (!Drive.fresh()) fixLocation(); });
+        LinearLayout keys = row();
+        TextView zero = text(30, TEXT, true);
+        zero.setText("ล้างค่า");
+        zero.setGravity(Gravity.CENTER);
+        zero.setBackground(button(CARD, 26));
+        zero.setOnClickListener(v -> { Drive.race.reset(); view.invalidate(); });
+        keys.addView(zero, new LinearLayout.LayoutParams(px(180), px(108)));
+        ImageView x = icon(R.drawable.ic_close, TEXT, 28);
+        x.setBackground(button(CARD, 26));
+        x.setContentDescription("ปิด");
+        x.setOnClickListener(v -> leave());
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(px(108), px(108));
+        p.leftMargin = px(16);
+        keys.addView(x, p);
+        FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        at.setMargins(0, px(34), px(60), 0);
+        f.addView(keys, at);
+        root.addView(f, new FrameLayout.LayoutParams(-1, -1));
+        sheet = f;
+        sheetNumber++;
+        live.add(() -> view.show(gpsNote()));
+        refresh();
     }
 
     // ---- trips, fuel and history ----
@@ -634,6 +671,7 @@ public class MainActivity extends Activity {
         colors.setBackground(shape(CARD, 30));
         list.addView(colors);
 
+        option(list, "โหมดสนามแข่ง", "ความเร็ว แรง G เวลา 0-100 กราฟ (แตะที่รูปรถหรือมาตรวัดก็ได้)", v -> { race(); back = this::settings; });
         option(list, "ทริปและค่าน้ำมัน", "ทริป A/B ประวัติ ราคาน้ำมัน", v -> { trips(); back = this::settings; });
         option(list, isHomeOn() ? "กลับไปใช้หน้าโฮมเดิม" : "ใช้เป็นหน้าโฮม",
             isHomeOn() ? "ปิด Jazz Home จากการเป็นหน้าโฮม" : "แนะนำให้ลองใช้จนมั่นใจก่อน", v -> switchHome());
@@ -646,7 +684,7 @@ public class MainActivity extends Activity {
         option(list, "ตั้งค่าของเครื่อง", "Wi-Fi, Bluetooth, เสียง", v -> open(new Intent(Settings.ACTION_SETTINGS)));
 
         TextView about = text(26, DIM, false);
-        about.setText("Jazz Home 1.1 · อากาศและฝุ่น: Open-Meteo.com (ค่าจากแบบจำลอง ไม่ใช่สถานีวัด)\nส่งตำแหน่งแบบปัดเศษราว 11 กม. ให้ Open-Meteo เท่านั้น ข้อมูลทริปอยู่ในเครื่อง · ไม่เกี่ยวข้องกับ Honda");
+        about.setText("Jazz Home 1.2 · อากาศและฝุ่น: Open-Meteo.com (ค่าจากแบบจำลอง ไม่ใช่สถานีวัด)\nส่งตำแหน่งแบบปัดเศษราว 11 กม. ให้ Open-Meteo เท่านั้น ข้อมูลทริปอยู่ในเครื่อง · ไม่เกี่ยวข้องกับ Honda");
         about.setPadding(px(36), px(30), px(36), 0);
         list.addView(about);
     }

@@ -40,6 +40,32 @@ public class AppTest {
         assertEquals(0, TripMeter.shownKmh(.5f));
     }
 
+    @Test public void timesZeroToHundred() {
+        RaceMeter r = new RaceMeter();
+        long t = 1_798_000_000_123L; // a real date, as the GPS gives it
+        for (int i = 0; i < 5; i++) r.add(t += 1000, 0, Float.NaN);
+        long go = t + 400; // leaves between two fixes, 2.5 m/s per second: 11.1 s to 100 km/h
+        for (int i = 0; i < 14; i++) { t += 1000; r.add(t, 2.5f * (t - go) / 1000f, 0); }
+        assertEquals(11.11, r.lastRun, .1);
+        assertEquals(.255, r.forwardG, .01);
+        float v = 2.5f * (t - go) / 1000f;
+        for (int i = 0; i < 6; i++) { t += 1000; r.add(t, v, 350 + i * 5 >= 360 ? i * 5 - 10 : 350 + i * 5); } // right turn through north
+        assertEquals(Math.toRadians(5) * v / 9.81, r.sideG, .02);
+        assertEquals(11.11, r.bestRun, .1);
+        r.add(t += 60_000, 0, Float.NaN); // a tunnel is not hard braking
+        assertEquals(0, r.topBrake, .001);
+    }
+
+    @Test public void runThatStopsEarlyDoesNotCount() {
+        RaceMeter r = new RaceMeter();
+        long t = 1_000_000;
+        float[] v = { 0, 5, 10, 5, 0, 0 };
+        for (float x : v) r.add(t += 1000, x, 0);
+        assertEquals(0, r.lastRun, 0);
+        for (int i = 0; i < 400; i++) r.add(t += 1000, 10, 0);
+        assertEquals(RaceMeter.KEEP, r.count);
+    }
+
     @Test public void readsWeather() throws Exception {
         assertArrayEquals(new int[] {31, 3}, Weather.parseWeather("{\"current\":{\"time\":\"x\",\"temperature_2m\":30.6,\"weather_code\":3}}"));
         assertEquals(26, Weather.parseDust("{\"current\":{\"pm2_5\":25.8}}"));
@@ -103,6 +129,19 @@ public class AppTest {
         Fuel.set(app, Fuel.PRICE, 50f);      // a new price leaves the past alone
         assertEquals(14 / 17.0 * 35.5, History.list(app, false).get(0).cost, .3);
         Fuel.set(app, Fuel.PRICE, 35.5f);
+        a.race();
+        save(root, name + "-race-empty");
+        Drive.race.reset();
+        long t = l.getTime();
+        for (int i = 0; i < 120; i++) {
+            l = new Location(LocationManager.GPS_PROVIDER);
+            float v = i < 50 ? 12 + 6 * (float) Math.sin(i / 6f) : i < 62 ? 0 : i < 78 ? (i - 61) * 2.1f : 33 - (i - 78) * .25f + 3 * (float) Math.sin(i / 3f);
+            l.setTime(t += 1000); l.setSpeed(Math.max(0, v)); l.setAccuracy(5); l.setBearing((i * 6) % 360); l.setAltitude(12); l.setLatitude(13.7); l.setLongitude(100.5);
+            s.onLocationChanged(l);
+        }
+        assertEquals(27.78 / 2.1, Drive.race.lastRun, .3);
+        a.race();
+        for (int i = 0; i < 15; i++) save(root, name + "-race"); // let the moving parts arrive
         a.trips();
         save(root, name + "-trips");
         a.keypad("ราคาน้ำมัน (บาท/ลิตร)", Fuel.PRICE, 200);
