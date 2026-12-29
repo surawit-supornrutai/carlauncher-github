@@ -28,6 +28,7 @@ public class DriveService extends Service implements LocationListener {
             return START_NOT_STICKY;
         }
         Drive.load(this);
+        Start.listen(this);
         if (!listening) {
             try {
                 getSystemService(LocationManager.class).requestLocationUpdates(LocationManager.GPS_PROVIDER, 500, 0, this);

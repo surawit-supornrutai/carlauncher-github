@@ -34,7 +34,8 @@ import java.util.Locale;
  * letters and icons keep their shape.
  */
 final class ThemedHome {
-    static final String[] NAMES = { "คลาสสิก", "สตูดิโอ", "พระอาทิตย์ตก", "ทางหลวง", "ทูโทน", "แสงเมือง", "สปอร์ต", "ทิวเขา", "จันทร์ทะเล", "อุโมงค์แสง", "กระจก ถนนเย็น", "กระจก จันทร์ทะเล", "กระจก แสงเมือง" };
+    static final String[] NAMES = { "คลาสสิก", "สตูดิโอ", "พระอาทิตย์ตก", "ทางหลวง", "ทูโทน", "แสงเมือง", "สปอร์ต", "ทิวเขา", "จันทร์ทะเล", "อุโมงค์แสง", "กระจก ถนนเย็น", "กระจก จันทร์ทะเล", "กระจก แสงเมือง", "รูปของฉัน" };
+    static final int MINE = 13;
     private static final int L = Gravity.START | Gravity.CENTER_VERTICAL, C = Gravity.CENTER, END = Gravity.END | Gravity.CENTER_VERTICAL;
     private static final int WHITE = 0xFFFFFFFF, INK = 0xFF15171B, GREEN = 0xFF0C7A4B;
     private static final String[] DOCK = { "phone", "music", "radio", "extra1", "extra2", "apps", "mute", "sound", "light", "rest", "tune" };
@@ -46,14 +47,16 @@ final class ThemedHome {
     private final float sx, sy, u;
     private int panel = 0xB3171420, line = 0x33FFFFFF, text = WHITE, accent = WHITE, onAccent = INK;
     private float skew, round = 9;
+    private int dark;    // the least darkness of the glass, 0 to 255
     private final Bitmap soft; // the blurred scene, or null for templates with solid panels
 
     ThemedHome(MainActivity a, int template, int w, int h) {
         this.a = a;
         sx = w / 640f; sy = h / 360f; u = Math.min(sx, sy);
         page = new FrameLayout(a);
-        Bitmap scene = Backdrop.paint(template, w, h);
+        Bitmap own = template == MINE ? Photo.scene(a, w, h) : null, scene = own != null ? own : Backdrop.paint(template, w, h);
         soft = template == 1 || template == 4 || template == 6 ? null : Glass.soften(scene);
+        if (own != null) dark = Photo.shade(soft);
         page.setBackground(new BitmapDrawable(a.getResources(), scene));
         switch (template) {
             case 1: studio(); break;
@@ -67,6 +70,7 @@ final class ThemedHome {
             case 9: tunnel(); break;
             case 10: glass(false); break;
             case 11: glass(true); break;
+            case MINE: mine(own != null); break;
             default: glassCity();
         }
         refresh();
@@ -264,11 +268,28 @@ final class ThemedHome {
     private void glass(boolean swapped) {
         look(0xFF14121C, 0, WHITE, INK);
         round = 18;
-        float map = swapped ? 452 : 14, song = swapped ? 14 : 452;
         car(swapped ? CarView.SIDE : CarView.REAR, swapped ? 200 : 236, swapped ? 160 : 132, swapped ? 240 : 168, swapped ? 122 : 160);
         compass(236, 0, 168, 28, false);
         speed(230, 30, 180, 66, 64, text, C); unit(220, 96, 200, 18, C);
+        sides(swapped ? 452 : 14, swapped ? 14 : 452);
+    }
 
+    /** The same cards around the owner's picture, whose middle stays free. */
+    private void mine(boolean chosen) {
+        look(0xFF14121C, 0, WHITE, INK);
+        round = 18;
+        TextView middle = words(13, text, C);
+        middle.setText(chosen ? "" : "แตะตรงนี้เพื่อเลือกรูปของคุณ");
+        middle.setContentDescription("รูปพื้นหลังของฉัน");
+        if (chosen) middle.setOnLongClickListener(v -> { a.photo(); return true; }); // a stray touch while driving does nothing
+        else middle.setOnClickListener(v -> a.photo());
+        put(middle, 196, 14, 248, 200);
+        frame(200, 222, 240, 72);
+        speed(210, 225, 220, 48, 46, text, C); unit(210, 272, 220, 18, C);
+        sides(14, 452);
+    }
+
+    private void sides(float map, float song) {
         frame(map, 14, 174, 146);
         View go = wide("maps", 17); put(go, map + 6, 18, 162, 66);
         View home = wide("home", 11), work = wide("work", 11);
@@ -773,6 +794,15 @@ final class ThemedHome {
             c.addView(t, new LinearLayout.LayoutParams(way == LinearLayout.VERTICAL ? -1 : -2, -2));
             if (id.equals("mute")) live.add(() -> { MainActivity.put(t, a.muted() ? "เปิดเสียง" : "ปิดเสียง"); glyphOf(i, a.muted() ? R.drawable.ic_mute : R.drawable.ic_volume); });
         }
+        if (id.equals("tune")) {
+            TextView t = size > 0 ? (TextView) c.getChildAt(1) : null;
+            int plain = text;
+            live.add(() -> {
+                boolean fresh = Update.newer != null;
+                i.setImageTintList(ColorStateList.valueOf(fresh ? 0xFFFFB02E : plain));
+                if (t != null) MainActivity.put(t, fresh ? "มีรุ่นใหม่" : name);
+            });
+        }
         act(c, id);
         return c;
     }
@@ -841,7 +871,7 @@ final class ThemedHome {
     private Drawable panel(View host, float r) {
         if (soft == null) return framed(panel, r);
         int[] solid = { 0x38, 0x70, 0xC4 };
-        return new Glass(host, page, soft, panel & 0xFFFFFF | solid[Prefs.glass(a)] << 24, r * u, u);
+        return new Glass(host, page, soft, panel & 0xFFFFFF | Math.max(dark, solid[Prefs.glass(a)]) << 24, r * u, u);
     }
     private GradientDrawable framed(int k, float r) { GradientDrawable d = shape(k, r); if (line != 0) d.setStroke(Math.max(1, Math.round(.6f * u)), line); return d; }
     private Drawable ripple(Drawable d, float r) { return new RippleDrawable(ColorStateList.valueOf(0x44888888), d, shape(Color.WHITE, r)); }

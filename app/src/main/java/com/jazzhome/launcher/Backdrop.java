@@ -31,7 +31,7 @@ final class Backdrop {
             case 4: d.twoTone(); break;
             case 5: case 12: d.city(); break;
             case 6: d.sport(); break;
-            case 7: d.hills(); break;
+            case 7: case ThemedHome.MINE: d.hills(); break;
             case 8: d.sea(465); break;
             case 11: d.sea(405); break;
             case 9: d.tunnel(); break;

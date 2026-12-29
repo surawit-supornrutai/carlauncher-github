@@ -42,6 +42,7 @@ public class MainActivity extends Activity {
     private static final String[] DAYS = { "อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์" };
     private static final String[] MONTHS = { "ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค." };
 
+    static boolean front;        // on the screen now
     private final Handler clock = new Handler(Looper.getMainLooper());
     private final Runnable tick = new Runnable() { @Override public void run() { refresh(); clock.postDelayed(this, 500); } };
     private FrameLayout root;
@@ -56,7 +57,7 @@ public class MainActivity extends Activity {
     private GaugeView gauge;
     private CarView jazz;
     private TextView time, date, temp, sky, dust, dustNote, song, singer, km, tripTime, average, cost, chipA, chipB;
-    private ImageView cover, play;
+    private ImageView cover, play, gear;
     private Object coverShown;
     private ThemedHome themed;   // null while the classic home screen is used
     private float windowLight = -1;
@@ -69,6 +70,7 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         music = new Music(this);
         Drive.load(this);
+        Start.listen(this);
         car = new CarData(this, () -> { if (time != null || themed != null) refresh(); });
         root = new FrameLayout(this) {
             @Override protected void onSizeChanged(int w, int h, int ow, int oh) { post(MainActivity.this::build); }
@@ -80,6 +82,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        front = true;
         bars();
         if (located()) startDrive();
         else if (!asked) { asked = true; askLocation(); }
@@ -90,8 +93,9 @@ public class MainActivity extends Activity {
         clock.post(tick);
     }
 
-    @Override protected void onPause() { clock.removeCallbacks(tick); car.stop(); Drive.save(this); clock.postDelayed(quietObd, 60_000); super.onPause(); } // then another app may use the reader
+    @Override protected void onPause() { front = false; clock.removeCallbacks(tick); car.stop(); Drive.save(this); clock.postDelayed(quietObd, 60_000); super.onPause(); } // then another app may use the reader
     @Override protected void onDestroy() { clock.removeCallbacks(quietObd); if (isFinishing()) Obd.stop(); else clock.postDelayed(quietObd, 60_000); super.onDestroy(); }
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) { Start.cancel(); return super.dispatchTouchEvent(e); }
     @Override public void onWindowFocusChanged(boolean has) { super.onWindowFocusChanged(has); if (has) bars(); }
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); closeSheet(); } // the Home key
     @Override public void onBackPressed() { if (sheet != null) leave(); else if (!isHome()) moveTaskToBack(true); }
@@ -195,7 +199,7 @@ public class MainActivity extends Activity {
         weather.addView(temp); weather.addView(sky);
         r.addView(weather);
 
-        ImageView gear = icon(R.drawable.ic_gear, TEXT, 28);
+        gear = icon(R.drawable.ic_gear, TEXT, 28);
         gear.setBackground(button(CARD, 30));
         gear.setContentDescription("ตั้งค่า");
         gear.setOnClickListener(v -> settings());
@@ -352,6 +356,7 @@ public class MainActivity extends Activity {
     void refresh() {
         if (Prefs.auto(this) && sheet == null && root.getWidth() > 0 && shown != Prefs.template(this)) { build(); return; }
         Weather.maybeLoad(Drive.last);
+        Update.maybeCheck(this);
         music.refresh();
         if (themed != null) themed.refresh(); else if (time != null) classic();
         for (Runnable update : live) update.run();
@@ -364,6 +369,7 @@ public class MainActivity extends Activity {
 
         boolean fresh = Drive.fresh() && Drive.last.hasSpeed();
         jazz.roll(rolling());
+        gear.setImageTintList(ColorStateList.valueOf(Update.newer != null ? 0xFFFFB02E : TEXT));
         gauge.show(fresh ? (Integer) TripMeter.shownKmh(Drive.last.getSpeed()) : null, fresh ? "RACE ›" : gpsNote());
 
         TripMeter t = showsB() ? Drive.b : Drive.a;
@@ -664,6 +670,107 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    // ---- the owner's picture ----
+
+    void photo() {
+        LinearLayout list = scrolling(sheet("รูปพื้นหลังของฉัน"));
+        boolean has = Photo.has(this);
+        option(list, has ? "เปลี่ยนรูป" : "เลือกรูป", "รูปแนวนอนสวยที่สุด กลางรูปจะโล่ง ซ้ายขวามีแผงกระจกบัง", v -> {
+            try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), 12); }
+            catch (RuntimeException e) {
+                try { startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), 12); }
+                catch (RuntimeException f) { toast("เครื่องนี้ไม่มีหน้าต่างเลือกไฟล์"); }
+            }
+        });
+        if (has) {
+            boolean used = Prefs.template(this) == ThemedHome.MINE;
+            if (!used) option(list, "ใช้เป็นหน้าหลัก", "หน้าตา “รูปของฉัน”", v -> useMine());
+            String[] places = { "บน", "กลาง", "ล่าง" };
+            int now = Prefs.photoPlace(this);
+            option(list, "ส่วนของรูปที่แสดง: " + places[now], "สำหรับรูปแนวตั้ง แตะเพื่อเลื่อน แล้วปิดหน้านี้เพื่อดูผล", v -> {
+                Runnable from = back;
+                Prefs.of(this).edit().putInt("photo_place", (now + 1) % 3).apply(); build(); photo(); back = from; });
+            option(list, "ลบรูป", "ลบเฉพาะสำเนาในแอป รูปต้นฉบับยังอยู่", v -> { Runnable from = back; Photo.drop(this); build(); photo(); back = from; });
+        }
+        empty(list, "รูปเก็บอยู่ในจอนี้เท่านั้น ไม่ถูกส่งไปไหน และไม่อยู่ในไฟล์สำรองข้อมูล");
+    }
+
+    private void useMine() {
+        Prefs.of(this).edit().putInt(Prefs.auto(this) && Prefs.night() ? "template_night" : "template", ThemedHome.MINE).apply();
+        build();
+    }
+
+    private void keepPhoto(Uri from) {
+        toast("กำลังเตรียมรูป");
+        Context c = getApplicationContext();
+        new Thread(() -> {
+            boolean good;
+            try { Photo.keep(c, from); good = true; } catch (java.io.IOException | RuntimeException e) { good = false; }
+            boolean kept = good;
+            clock.post(() -> { if (kept) useMine(); else toast("เปิดรูปนี้ไม่ได้ ลองเลือกรูป JPG หรือ PNG"); });
+        }, "photo").start();
+    }
+
+    // ---- when the car is started ----
+
+    void starting() {
+        LinearLayout list = scrolling(sheet("เมื่อสตาร์ทรถ"));
+        boolean home = Prefs.startHome(this), map = Prefs.startMap(this);
+        option(list, "กลับมาหน้า Jazz Home เอง: " + (home ? "เปิด" : "ปิด"), "กันแอปเพลงหรือวิทยุของจอเปิดมาบัง", v -> startSwitch("start_home", !home));
+        option(list, "เปิดแผนที่เอง: " + (map ? "เปิด" : "ปิด"), "เปิดแผนที่หลังจอพร้อมราว 8 วินาที ถ้าแตะหน้า Jazz Home ก่อนจะไม่เปิด", v -> startSwitch("start_map", !map));
+        if ((home || map) && !Start.allowed(this)) option(list, "ต้องให้สิทธิ์ก่อน: แสดงทับแอปอื่น", "Android 10 ขึ้นไปไม่ให้แอปเปิดตัวเองถ้าไม่มีสิทธิ์นี้ แตะแล้วเปิดสวิตช์ Jazz Home", v -> askOverlay());
+        List<String> notes = Start.notes(this);
+        empty(list, "ลองครั้งแรกตอนจอดอยู่ และดูว่ากล้องถอยหลังยังขึ้นตามปกติ ถ้าถูกบังให้ปิดสวิตช์ข้างบน");
+        empty(list, notes.isEmpty() ? "ยังไม่เคยได้รับสัญญาณสตาร์ทจากจอนี้ ถ้าดับแล้วสตาร์ทใหม่ยังไม่ขึ้น แปลว่าจอนี้ใช้สัญญาณแบบอื่น" : "สัญญาณสตาร์ทที่จอนี้ส่งมา");
+        for (String n : notes) { int cut = n.indexOf(' '); long at = Long.parseLong(n.substring(0, cut)); empty(list, day(at) + " " + hhmm(at) + "  " + n.substring(cut + 1)); }
+    }
+
+    private void startSwitch(String key, boolean on) {
+        Prefs.of(this).edit().putBoolean(key, on).apply();
+        again(this::starting);
+        if (on && !Start.allowed(this)) toast("เหลืออีกขั้น: ให้สิทธิ์แสดงทับแอปอื่น");
+    }
+
+    private void askOverlay() {
+        try { startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))); }
+        catch (RuntimeException e) { open(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)); }
+    }
+
+    // ---- new versions ----
+
+    void updates() {
+        LinearLayout page = sheet("อัปเดต"), list = scrolling(page);
+        Update.Phase then = Update.phase;
+        String trouble = Update.trouble;
+        TextView now = text(36, TEXT, false);
+        now.setPadding(px(10), 0, 0, px(10));
+        list.addView(now);
+        live.add(() -> {
+            put(now, "ใช้อยู่รุ่น " + Update.mine(this) + " · " + (Update.trouble != null ? Update.trouble
+                : Update.phase == Update.Phase.CHECKING ? "กำลังตรวจ" : Update.phase == Update.Phase.LATEST ? "เป็นรุ่นล่าสุดแล้ว"
+                : Update.phase == Update.Phase.LOADING ? "กำลังดาวน์โหลด " + Update.percent + "%" : Update.phase == Update.Phase.INSTALLING ? "รอกดติดตั้งในหน้าต่างของ Android"
+                : Update.newer != null ? "มีรุ่น " + Update.newer : "ยังไม่ได้ตรวจ"));
+            if (Update.phase != then || !java.util.Objects.equals(trouble, Update.trouble)) root.post(() -> { if (sheet == page) again(this::updates); });
+        });
+        if (Update.newer != null && !Update.busy()) option(list, "ดาวน์โหลดและติดตั้งรุ่น " + Update.newer, "ใช้เน็ตไม่ถึง 1 MB โดยประมาณ ข้อมูลและการตั้งค่าเดิมยังอยู่", v -> installUpdate());
+        if (!Update.busy()) option(list, "ตรวจตอนนี้", "ดูว่ามีรุ่นใหม่ใน GitHub หรือไม่", v -> { Update.check(this, false); again(this::updates); });
+        boolean auto = Prefs.updates(this);
+        option(list, "ตรวจเอง: " + (auto ? "เปิด" : "ปิด"), "แค่บอกว่ามีรุ่นใหม่ ไม่ดาวน์โหลดเอง", v -> { Prefs.of(this).edit().putBoolean("updates", !auto).apply(); again(this::updates); });
+        for (Runnable r : new ArrayList<>(live)) r.run();
+    }
+
+    private void installUpdate() {
+        Integer v = speed();
+        if (v != null && v > 0) { toast("จอดรถก่อนแล้วค่อยอัปเดต"); return; }
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            toast("เปิดสวิตช์ให้ Jazz Home ติดตั้งแอปได้ แล้วกลับมากดอีกครั้ง");
+            open(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        Update.install(this);
+        again(this::updates);
+    }
+
     // ---- backup ----
 
     void backup() {
@@ -702,6 +809,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         if (result != RESULT_OK || data == null || data.getData() == null) return;
+        if (code == 12) { keepPhoto(data.getData()); return; }
         if (code == 10) save(data.getData());
         if (code != 11) return;
         try (java.io.InputStream in = getContentResolver().openInputStream(data.getData())) {
@@ -1117,6 +1225,7 @@ public class MainActivity extends Activity {
 
     void settings() {
         LinearLayout list = scrolling(sheet("ตั้งค่า"));
+        if (Update.newer != null) option(list, "มีรุ่นใหม่ " + Update.newer, "แตะเพื่อดาวน์โหลดและติดตั้ง", v -> { updates(); back = this::settings; });
 
         LinearLayout colors = row();
         colors.setGravity(Gravity.CENTER_VERTICAL);
@@ -1139,6 +1248,8 @@ public class MainActivity extends Activity {
         list.addView(colors);
 
         option(list, "เลือกหน้าตา: " + ThemedHome.NAMES[Prefs.template(this)], "มี " + ThemedHome.NAMES.length + " แบบ ตั้งให้สลับกลางวัน/กลางคืนเองได้", v -> { templates(); back = this::settings; });
+        option(list, "รูปพื้นหลังของฉัน", "ใช้รูปรถหรือรูปครอบครัวเป็นหน้าหลัก", v -> { photo(); back = this::settings; });
+        option(list, "เมื่อสตาร์ทรถ", "กลับมาหน้า Jazz Home และเปิดแผนที่ให้เอง", v -> { starting(); back = this::settings; });
         String[] glass = { "ใส", "กลาง", "ทึบ" };
         int level = Prefs.glass(this);
         option(list, "กระจก: " + glass[level], "ใสสวยตอนกลางคืน ทึบอ่านง่ายตอนแดดจ้า", v -> { Prefs.of(this).edit().putInt("glass", (level + 1) % 3).apply(); build(); settings(); });
@@ -1158,11 +1269,12 @@ public class MainActivity extends Activity {
         option(list, "สิทธิ์ของแอป", "ตำแหน่ง และ Allow restricted settings (เมนู 3 จุดมุมขวาบน)", v -> open(appPage()));
         option(list, "คืนค่าปุ่มลัด", "ให้ปุ่มด้านล่างกลับไปเป็นแบบแรก", v -> { for (Shortcut s : Shortcut.ALL) s.pick(this, null); build(); toast("คืนค่าแล้ว"); });
         option(list, "ตรวจข้อมูลรถ", "ดูว่าจอนี้อ่านค่าอะไรจากรถได้", v -> { carInfo(); back = this::settings; });
+        option(list, "อัปเดต", "ใช้อยู่รุ่น " + Update.mine(this), v -> { updates(); back = this::settings; });
         option(list, "สัญญาอนุญาต", "ส่วนที่นำมาจาก CarOps (MIT)", v -> licences());
         option(list, "ตั้งค่าของเครื่อง", "Wi-Fi, Bluetooth, เสียง", v -> open(new Intent(Settings.ACTION_SETTINGS)));
 
         TextView about = text(26, DIM, false);
-        about.setText("Jazz Home 1.5 · อากาศและฝุ่น: Open-Meteo.com (ค่าจากแบบจำลอง ไม่ใช่สถานีวัด)\nส่งตำแหน่งแบบปัดเศษราว 11 กม. ให้ Open-Meteo เท่านั้น ข้อมูลทริปอยู่ในเครื่อง · ไม่เกี่ยวข้องกับ Honda");
+        about.setText("Jazz Home " + Update.mine(this) + " · อากาศและฝุ่น: Open-Meteo.com (ค่าจากแบบจำลอง ไม่ใช่สถานีวัด)\nส่งตำแหน่งแบบปัดเศษราว 11 กม. ให้ Open-Meteo เท่านั้น ข้อมูลทริปอยู่ในเครื่อง · ไม่เกี่ยวข้องกับ Honda");
         about.setPadding(px(36), px(30), px(36), 0);
         list.addView(about);
     }
