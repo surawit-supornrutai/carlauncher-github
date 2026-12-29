@@ -1,0 +1,35 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.jazzhome.launcher'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+    defaultConfig {
+        applicationId 'com.jazzhome.launcher'
+        minSdk 26
+        targetSdk 33
+        versionCode 2
+        versionName '1.1'
+    }
+    // The signing key is not in git. Without key/ the release APK is built unsigned.
+    def signing = rootProject.file('key/signing.properties')
+    if (signing.exists()) {
+        def p = new Properties()
+        signing.withInputStream { p.load(it) }
+        signingConfigs {
+            release {
+                storeFile rootProject.file('key/jazzhome.jks')
+                storePassword p.storePassword
+                keyAlias p.keyAlias
+                keyPassword p.keyPassword
+            }
+        }
+    }
+    buildTypes { release { signingConfig signing.exists() ? signingConfigs.release : null } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_11; targetCompatibility JavaVersion.VERSION_11 }
+    testOptions { unitTests { includeAndroidResources = true; all { if (System.getenv('ROBO_DIR')) { systemProperty 'robolectric.offline', 'true'; systemProperty 'robolectric.dependency.dir', System.getenv('ROBO_DIR') } } } }
+    lint { disable 'ExpiredTargetSdkVersion', 'OldTargetApi' }
+}
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}
