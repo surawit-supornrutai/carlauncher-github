@@ -20,6 +20,9 @@ final class Drive {
     private static long lastAt, savedAt;
     private static boolean loaded;
 
+    /** After a backup was put back. */
+    static void reload(Context c) { loaded = false; for (TripMeter t : new TripMeter[] { a, b, day, total }) t.reset(); load(c); }
+
     static void load(Context c) {
         if (loaded) return;
         loaded = true;

@@ -8,7 +8,7 @@ import android.graphics.Typeface;
 import android.view.View;
 import java.util.Locale;
 
-/** A race car style display. Everything on it is measured by GPS; nothing is made up when there is no signal. */
+/** A race car style display measured by GPS, with engine figures when an OBD2 reader is connected. Nothing is made up. */
 final class RaceView extends View {
     private static final int LINE = 0xFF2A313D, TEXT = 0xFFF5F7FA, DIM = 0xFF98A2B3, GREEN = 0xFF35D07F, YELLOW = 0xFFFFD23F, RED = 0xFFFF3B45;
     private static final int LIGHTS = 32;
@@ -17,7 +17,7 @@ final class RaceView extends View {
     private final Path graph = new Path();
     private final Typeface digits = Typeface.create("sans-serif-condensed", Typeface.BOLD_ITALIC), words = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private final int color;
-    private float bar, dotX, dotY;
+    private float bar, revs, dotX, dotY;
     private String note = "";
 
     RaceView(Context c, int color) { super(c); this.color = color; setKeepScreenOn(true); }
@@ -33,12 +33,15 @@ final class RaceView extends View {
         RaceMeter r = Drive.race;
         boolean live = Drive.fresh() && Drive.last.hasSpeed();
         float kmh = live ? TripMeter.shownKmh(Drive.last.getSpeed()) : 0;
-        boolean moving = ease(kmh, live ? r.sideG : 0, live ? r.forwardG : 0);
+        Float rpm = Obd.rpm(), water = Obd.water(), volt = Obd.volt();
+        boolean moving = ease(kmh, rpm == null ? 0 : rpm, live ? r.sideG : 0, live ? r.forwardG : 0);
 
-        lights(c, w);
+        lights(c, w, rpm != null);
         float mid = w / 2;
-        say(c, live ? String.valueOf((int) kmh) : "--", mid - 10, 560, 370, live && kmh >= 120 ? RED : TEXT, digits, Paint.Align.CENTER);
+        say(c, live ? String.valueOf((int) kmh) : "--", mid - 10, 560, 370, TEXT, digits, Paint.Align.CENTER);
         say(c, live ? "km/h" : note, mid, 640, 46, DIM, words, Paint.Align.CENTER);
+
+        if (rpm != null) say(c, String.format(Locale.US, "%,.0f rpm", rpm), mid, 712, 60, rpm >= Obd.REDLINE ? RED : TEXT, digits, Paint.Align.CENTER);
 
         gMeter(c, 300, 445, 215, r, live);
 
@@ -46,8 +49,10 @@ final class RaceView extends View {
         tile(c, x, 220, 460, 138, "0-100 km/h", r.lastRun == 0 ? "--" : sec(r.lastRun), color);
         tile(c, x, 374, 222, 138, "ดีที่สุด", r.bestRun == 0 ? "--" : sec(r.bestRun), TEXT);
         tile(c, x + 238, 374, 222, 138, "TOP", String.valueOf(Math.round(r.topMps * 3.6f)), TEXT);
-        tile(c, x, 528, 222, 138, "ความสูง", live && Drive.last.hasAltitude() ? Math.round(Drive.last.getAltitude()) + " m" : "--", TEXT);
-        tile(c, x + 238, 528, 222, 138, "ทิศ", live && kmh > 5 && Drive.last.hasBearing() ? compass(Drive.last.getBearing()) : "--", TEXT);
+        if (water != null) tile(c, x, 528, 222, 138, "น้ำหล่อเย็น", Math.round(water) + "°C", Obd.hot() ? RED : TEXT);
+        else tile(c, x, 528, 222, 138, "ความสูง", live && Drive.last.hasAltitude() ? Math.round(Drive.last.getAltitude()) + " m" : "--", TEXT);
+        if (volt != null) tile(c, x + 238, 528, 222, 138, "แบตเตอรี่", String.format(Locale.US, "%.1f V", volt), TEXT);
+        else tile(c, x + 238, 528, 222, 138, "ทิศ", live && kmh > 5 && Drive.last.hasBearing() ? compass(Drive.last.getBearing()) : "--", TEXT);
 
         graph(c, 60, 740, w - 120, h - 740 - 50, r);
         c.restore();
@@ -55,22 +60,25 @@ final class RaceView extends View {
     }
 
     /** Moves the needle parts smoothly. The digits always show the measured value itself. */
-    private boolean ease(float kmh, float side, float forward) {
-        float a = kmh - bar, b = side - dotX, d = forward - dotY;
-        bar += a * .3f; dotX += b * .3f; dotY += d * .3f;
-        return Math.abs(a) > .5f || Math.abs(b) > .01f || Math.abs(d) > .01f;
+    private boolean ease(float kmh, float rpm, float side, float forward) {
+        float e = rpm - revs, a = kmh - bar, b = side - dotX, d = forward - dotY;
+        revs += e * .4f; bar += a * .3f; dotX += b * .3f; dotY += d * .3f;
+        return Math.abs(a) > .5f || Math.abs(e) > 20 || Math.abs(b) > .01f || Math.abs(d) > .01f;
     }
 
-    private void lights(Canvas c, float w) {
+    /** Rev lights when the engine speed is known, else road speed. */
+    private void lights(Canvas c, float w, boolean engine) {
         float left = 60, room = w - 120 - 340, one = room / LIGHTS; // the buttons are on the right
+        float full = engine ? 8000 : FULL, now = engine ? revs : bar, green = engine ? 4500 : 80, yellow = engine ? Obd.REDLINE - 1 : 120;
         for (int i = 0; i < LIGHTS; i++) {
-            float v = FULL * (i + 1) / LIGHTS;
-            boolean on = bar >= v - FULL / LIGHTS / 2;
+            float v = full * (i + 1) / LIGHTS;
+            boolean on = now >= v - full / LIGHTS / 2;
             p.setStyle(Paint.Style.FILL);
-            p.setColor(!on ? 0xFF161B23 : v <= 80 ? GREEN : v <= 120 ? YELLOW : RED);
+            p.setColor(!on ? 0xFF161B23 : v <= green ? GREEN : v <= yellow ? YELLOW : RED);
             c.drawRoundRect(left + i * one, 50, left + (i + 1) * one - 8, 122, 10, 10, p);
-            if ((i + 1) % 4 == 0) say(c, String.valueOf(Math.round(v)), left + (i + 1) * one - 4, 160, 28, DIM, words, Paint.Align.RIGHT);
+            if ((i + 1) % 4 == 0) say(c, String.valueOf(Math.round(engine ? v / 1000 : v)), left + (i + 1) * one - 4, 160, 28, DIM, words, Paint.Align.RIGHT);
         }
+        if (engine) say(c, "x1000 rpm", left, 160, 28, DIM, words, Paint.Align.LEFT);
     }
 
     private void gMeter(Canvas c, float x, float y, float r, RaceMeter m, boolean live) {

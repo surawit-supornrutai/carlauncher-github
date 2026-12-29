@@ -728,8 +728,8 @@ final class ThemedHome {
         r.addView(c, new LinearLayout.LayoutParams(0, -2, 1));
         r.setOnClickListener(v -> a.care());
         live.add(() -> {
-            String soon = Care.soon(a);
-            MainActivity.put(s, soon != null ? soon : "จดเติมน้ำมัน ตั้งเตือน");
+            String soon = Obd.hot() ? "น้ำร้อน " + Math.round(Obd.water()) + "°C จอดพักเครื่อง" : Care.soon(a), engine = Obd.brief();
+            MainActivity.put(s, soon != null ? soon : engine != null ? engine : "จดเติมน้ำมัน ตั้งเตือน");
             s.setTextColor(soon != null ? 0xFFFFC04D : soft != null ? 0xFFE4E7EE : 0xFFC5CAD3);
         });
         put(r, x, y, w, h);

@@ -60,6 +60,9 @@ public class MainActivity extends Activity {
     private ThemedHome themed;   // null while the classic home screen is used
     private float windowLight = -1;
     private CarData car;
+    private int shown;           // the template on the screen
+    private String found;        // a backup waiting for a yes
+    private final Runnable quietObd = Obd::stop;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -80,11 +83,14 @@ public class MainActivity extends Activity {
         if (located()) startDrive();
         else if (!asked) { asked = true; askLocation(); }
         car.start();
+        clock.removeCallbacks(quietObd);
+        startObd();
         clock.removeCallbacks(tick);
         clock.post(tick);
     }
 
-    @Override protected void onPause() { clock.removeCallbacks(tick); car.stop(); Drive.save(this); super.onPause(); }
+    @Override protected void onPause() { clock.removeCallbacks(tick); car.stop(); Drive.save(this); clock.postDelayed(quietObd, 60_000); super.onPause(); } // then another app may use the reader
+    @Override protected void onDestroy() { clock.removeCallbacks(quietObd); if (isFinishing()) Obd.stop(); else clock.postDelayed(quietObd, 60_000); super.onDestroy(); }
     @Override public void onWindowFocusChanged(boolean has) { super.onWindowFocusChanged(has); if (has) bars(); }
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); closeSheet(); } // the Home key
     @Override public void onBackPressed() { if (sheet != null) leave(); else if (!isHome()) moveTaskToBack(true); }
@@ -99,7 +105,10 @@ public class MainActivity extends Activity {
     private boolean located() { return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED; }
     private void askLocation() { requestPermissions(new String[] { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }, 1); }
 
-    @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) { if (located()) startDrive(); }
+    @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
+        if (located()) startDrive();
+        if (code == 3) { startObd(); engine(); back = this::settings; }
+    }
 
     private void startDrive() {
         try { startForegroundService(new Intent(this, DriveService.class)); }
@@ -134,7 +143,7 @@ public class MainActivity extends Activity {
         live.clear();
         root.removeAllViews();
 
-        int template = Prefs.template(this);
+        int template = shown = Prefs.template(this);
         if (template > 0) {
             themed = new ThemedHome(this, template, w, h);
             root.addView(themed.view(), new FrameLayout.LayoutParams(-1, -1));
@@ -340,6 +349,7 @@ public class MainActivity extends Activity {
     void choose(Shortcut s) { apps("เลือกแอปสำหรับปุ่ม “" + s.label + "”", a -> { s.pick(this, a.component); build(); }); }
 
     void refresh() {
+        if (Prefs.auto(this) && sheet == null && root.getWidth() > 0 && shown != Prefs.template(this)) { build(); return; }
         Weather.maybeLoad(Drive.last);
         music.refresh();
         if (themed != null) themed.refresh(); else if (time != null) classic();
@@ -567,17 +577,36 @@ public class MainActivity extends Activity {
 
     // ---- choosing a template ----
 
-    void templates() {
+    void templates() { templates(Prefs.auto(this) && Prefs.night()); }
+
+    private void templates(boolean night) {
+        Runnable from = back;
         LinearLayout page = sheet("เลือกหน้าตา");
         int mine = sheetNumber;
         LinearLayout list = scrolling(page);
+        boolean auto = Prefs.auto(this);
+        int chosen = Prefs.chosen(this, auto && night);
+        option(list, "สลับกลางวัน/กลางคืนเอง: " + (auto ? "เปิด" : "ปิด"), auto ? "สลับตามเวลาพระอาทิตย์ขึ้นและตกตรงที่รถอยู่" : "ใช้หน้าตาคนละแบบตอนกลางวันกับกลางคืน", v -> {
+            Prefs.of(this).edit().putBoolean("auto", !auto).apply(); build(); templates(); back = from; });
+        LinearLayout two = row();
+        if (auto) for (boolean n : new boolean[] { false, true }) {
+            TextView t = text(34, TEXT, true);
+            t.setText((n ? "กลางคืน: " : "กลางวัน: ") + ThemedHome.NAMES[Prefs.chosen(this, n)]);
+            t.setGravity(Gravity.CENTER);
+            t.setBackground(button(n == night ? color : KEY, 26));
+            t.setOnClickListener(v -> { templates(n); back = from; });
+            two.addView(t, weighted(1, n ? 24 : 0));
+        }
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-1, auto ? px(96) : px(8));
+        tp.topMargin = tp.bottomMargin = px(16);
+        list.addView(two, tp);
         int across = 3, w = (root.getWidth() - px(120) - px(24) * (across - 1)) / across, h = w * root.getHeight() / root.getWidth();
         LinearLayout r = null;
         for (int i = 0; i < ThemedHome.NAMES.length; i++) {
             int k = i;
             if (i % across == 0) { r = row(); list.addView(r); }
             LinearLayout c = column();
-            boolean on = i == Prefs.template(this);
+            boolean on = i == chosen;
             c.setBackground(button(on ? Prefs.color(this) : CARD, 24));
             c.setPadding(px(8), px(8), px(8), px(4));
             ImageView pic = new ImageView(this);
@@ -590,7 +619,11 @@ public class MainActivity extends Activity {
             t.setPadding(0, px(8), 0, px(10));
             t.setText(ThemedHome.NAMES[i] + (on ? " ✓" : ""));
             c.addView(t, new LinearLayout.LayoutParams(-1, -2));
-            c.setOnClickListener(v -> { Prefs.of(this).edit().putInt("template", k).apply(); build(); });
+            c.setOnClickListener(v -> {
+                Prefs.of(this).edit().putInt(auto && night ? "template_night" : "template", k).apply();
+                build();
+                if (auto) { templates(night); back = from; } // the other half of the day may be next
+            });
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, -2);
             p.leftMargin = i % across == 0 ? 0 : px(24);
             p.bottomMargin = px(24);
@@ -598,6 +631,12 @@ public class MainActivity extends Activity {
             // One picture at a time, so the page opens at once on a slow unit.
             clock.postDelayed(() -> { if (sheet == page && mine == sheetNumber) pic.setImageBitmap(preview(k, w, h)); }, 30L * (i + 1));
         }
+    }
+
+    /** A centred single line is moved into view just before a window is drawn. This picture has no window, so ask for it. */
+    private static void settle(View v) {
+        if (v instanceof TextView) ((TextView) v).onPreDraw();
+        if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) settle(((ViewGroup) v).getChildAt(i));
     }
 
     /** The real template, drawn small. */
@@ -615,9 +654,140 @@ public class MainActivity extends Activity {
         }
         v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY));
         v.layout(0, 0, w, h);
+        settle(v);
         android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
         v.draw(new android.graphics.Canvas(b));
         return b;
+    }
+
+    // ---- backup ----
+
+    void backup() {
+        LinearLayout list = scrolling(sheet("สำรองข้อมูล"));
+        option(list, "บันทึกเป็นไฟล์", "เลือกที่เก็บ เช่น แฟลชไดรฟ์ หรือโฟลเดอร์ Download", v -> {
+            String name = String.format(Locale.US, "JazzHome-%1$tY%1$tm%1$td.json", Calendar.getInstance());
+            try { startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE, name), 10); }
+            catch (RuntimeException e) { saveToDownloads(name); } // units without Android's file window
+        });
+        option(list, "นำข้อมูลกลับมา", "เลือกไฟล์ที่เคยบันทึกไว้ จะถามก่อนแทนที่", v -> {
+            try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 11); }
+            catch (RuntimeException e) {
+                try { startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 11); }
+                catch (RuntimeException f) { toast("เครื่องนี้ไม่มีหน้าต่างเลือกไฟล์"); }
+            }
+        });
+        empty(list, "ในไฟล์มีทริป ประวัติ เติมน้ำมัน การเตือน การตั้งค่า และตำแหน่งบ้านกับที่ทำงาน เก็บไว้ให้ดีและอย่าส่งให้คนอื่น");
+    }
+
+    private void saveToDownloads(String name) {
+        if (android.os.Build.VERSION.SDK_INT < 29) { toast("เครื่องนี้ไม่มีหน้าต่างเลือกที่เก็บไฟล์"); return; }
+        android.content.ContentValues v = new android.content.ContentValues();
+        v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+        v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/json");
+        try { save(getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)); }
+        catch (RuntimeException e) { toast("บันทึกไม่สำเร็จ"); }
+    }
+
+    private void save(Uri to) {
+        try (java.io.OutputStream out = to == null ? null : getContentResolver().openOutputStream(to, "wt")) {
+            if (out == null) throw new java.io.IOException();
+            out.write(Backup.write(this).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.io.IOException | RuntimeException e) { toast("บันทึกไม่สำเร็จ ลองเลือกที่เก็บอื่น"); return; }
+        toast("บันทึกข้อมูลแล้ว");
+    }
+
+    @Override protected void onActivityResult(int code, int result, Intent data) {
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        if (code == 10) save(data.getData());
+        if (code != 11) return;
+        try (java.io.InputStream in = getContentResolver().openInputStream(data.getData())) {
+            if (in == null) throw new java.io.IOException();
+            String text = Backup.read(in);
+            Backup.check(text);
+            found = text;
+        } catch (java.io.IOException | org.json.JSONException | RuntimeException e) { toast("ไฟล์นี้ไม่ใช่ข้อมูลสำรองของ Jazz Home หรือไฟล์เสีย"); return; }
+        if (root.getWidth() > 0) confirmRestore(); else clock.postDelayed(this::confirmRestore, 1_000); // Android had closed us meanwhile
+    }
+
+    void confirmRestore() {
+        if (found == null) return;
+        String text = found;
+        LinearLayout list = scrolling(sheet("นำข้อมูลกลับมา"));
+        back = this::backup;
+        String when = "";
+        try { long at = Backup.check(text); when = day(at) + " " + hhmm(at); } catch (org.json.JSONException ignored) { }
+        empty(list, "ข้อมูลสำรองเมื่อ " + when);
+        option(list, "แทนที่ข้อมูลตอนนี้", "ทริป ประวัติ และการตั้งค่าตอนนี้จะหายไป", v -> {
+            found = null;
+            try { Backup.restore(this, text); } catch (org.json.JSONException e) { toast("นำกลับมาไม่สำเร็จ"); return; }
+            Obd.stop();
+            build();
+            bars();
+            startObd();
+            toast("นำข้อมูลกลับมาแล้ว");
+        });
+        option(list, "ยกเลิก", "ไม่เปลี่ยนอะไร", v -> { found = null; leave(); });
+    }
+
+    // ---- engine figures ----
+
+    private boolean mayBluetooth() { return android.os.Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED; }
+
+    private void startObd() {
+        String which = Prefs.obd(this);
+        if (which.equals("wifi")) Obd.start(Obd.wifi(getApplicationContext()));
+        else if (!which.isEmpty() && mayBluetooth()) Obd.start(Obd.bluetooth(getApplicationContext(), which));
+    }
+
+    /** Shows a page again after a change, with the same way back. */
+    private void again(Runnable page) { Runnable from = back; page.run(); back = from; }
+
+    private void pickObd(String which) {
+        Prefs.of(this).edit().putString("obd", which).apply();
+        Obd.stop();
+        startObd();
+        again(this::engine);
+    }
+
+    void engine() {
+        LinearLayout list = scrolling(sheet("ข้อมูลเครื่องยนต์"));
+        String now = Prefs.obd(this);
+        TextView[] state = record(list, "สถานะ"), values = record(list, "ค่าจากรถ");
+        live.add(() -> {
+            String s;
+            switch (Obd.state) {
+                case CONNECTING: s = "กำลังเชื่อมต่อตัวอ่าน"; break;
+                case NO_READER: s = "ต่อตัวอ่านไม่ได้ กำลังลองใหม่ เช็กว่าเสียบอยู่และไม่มีแอปอื่นใช้"; break;
+                case NO_CAR: s = "ต่อตัวอ่านได้แล้ว แต่รถยังไม่ตอบ ลองสตาร์ตรถ"; break;
+                case READY: s = "เชื่อมต่อแล้ว"; break;
+                default: s = now.isEmpty() ? "ยังไม่ได้เลือกตัวอ่าน" : "ยังไม่ได้เชื่อมต่อ";
+            }
+            put(state[0], s);
+            Float load = Obd.load();
+            String b = Obd.brief();
+            put(values[0], b == null ? "--" : b + (load == null ? "" : String.format(Locale.US, " · โหลด %.0f%%", load)));
+        });
+        heading(list, "เลือกตัวอ่าน OBD2");
+        android.bluetooth.BluetoothManager m = getSystemService(android.bluetooth.BluetoothManager.class);
+        android.bluetooth.BluetoothAdapter radio = m == null ? null : m.getAdapter();
+        if (radio == null) empty(list, "จอนี้ไม่เปิดให้แอปใช้บลูทูธ ต้องใช้ตัวอ่านแบบ Wi-Fi");
+        else if (!mayBluetooth()) option(list, "อนุญาตบลูทูธ", "เพื่อดูตัวอ่านที่จับคู่ไว้", v -> {
+            if (shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT) || !Prefs.of(this).getBoolean("asked_bt", false)) {
+                Prefs.of(this).edit().putBoolean("asked_bt", true).apply();
+                requestPermissions(new String[] { Manifest.permission.BLUETOOTH_CONNECT }, 3);
+            } else open(appPage()); // refused twice: Android no longer asks
+        });
+        else try {
+            for (android.bluetooth.BluetoothDevice d : radio.getBondedDevices()) {
+                String name = d.getName() == null ? d.getAddress() : d.getName();
+                option(list, name + (d.getAddress().equals(now) ? " ✓" : ""), "บลูทูธที่จับคู่ไว้", v -> pickObd(d.getAddress()));
+            }
+            option(list, "จับคู่ตัวอ่านใหม่", "เปิดหน้าบลูทูธของเครื่อง รหัสมักเป็น 1234 หรือ 0000 แล้วกลับมาเลือกที่นี่", v -> open(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));
+        } catch (SecurityException e) { empty(list, "เครื่องไม่ให้ใช้บลูทูธ"); }
+        option(list, "ตัวอ่านแบบ Wi-Fi" + (now.equals("wifi") ? " ✓" : ""), "ต่อ Wi-Fi ของตัวอ่านก่อน (192.168.0.10) ระหว่างนั้นจออาจไม่มีเน็ต", v -> pickObd("wifi"));
+        if (!now.isEmpty()) option(list, "เลิกใช้ตัวอ่าน", "กลับไปใช้ GPS อย่างเดียว", v -> pickObd(""));
+        empty(list, "ใช้ตัวอ่าน ELM327 แบบ Bluetooth ธรรมดา (Classic) ไม่รองรับแบบ BLE แอปถามค่าอย่างเดียว ไม่ลบโค้ดหรือสั่งงานรถ ถ้าจอดหลายวันควรถอดตัวอ่านออก");
+        refresh();
     }
 
     // ---- what this head unit shares ----
@@ -964,11 +1134,13 @@ public class MainActivity extends Activity {
         colors.setBackground(shape(CARD, 30));
         list.addView(colors);
 
-        option(list, "เลือกหน้าตา: " + ThemedHome.NAMES[Prefs.template(this)], "มี " + ThemedHome.NAMES.length + " แบบ", v -> { templates(); back = this::settings; });
+        option(list, "เลือกหน้าตา: " + ThemedHome.NAMES[Prefs.template(this)], "มี " + ThemedHome.NAMES.length + " แบบ ตั้งให้สลับกลางวัน/กลางคืนเองได้", v -> { templates(); back = this::settings; });
         String[] glass = { "ใส", "กลาง", "ทึบ" };
         int level = Prefs.glass(this);
         option(list, "กระจก: " + glass[level], "ใสสวยตอนกลางคืน ทึบอ่านง่ายตอนแดดจ้า", v -> { Prefs.of(this).edit().putInt("glass", (level + 1) % 3).apply(); build(); settings(); });
         option(list, "ดูแลรถ", "จดเติมน้ำมัน ตั้งเตือนน้ำมันเครื่อง ภาษี ประกัน", v -> { care(); back = this::settings; });
+        option(list, "ข้อมูลเครื่องยนต์ (OBD2)", "รอบเครื่อง อุณหภูมิน้ำ แบตเตอรี่ ต้องมีตัวอ่าน", v -> { engine(); back = this::settings; });
+        option(list, "สำรองข้อมูล", "เก็บทริป ประวัติ และการตั้งค่าเป็นไฟล์", v -> { backup(); back = this::settings; });
         option(list, "โหมดสนามแข่ง", "ความเร็ว แรง G เวลา 0-100 กราฟ (แตะที่ความเร็วก็ได้)", v -> { race(); back = this::settings; });
         option(list, "ทริปและค่าน้ำมัน", "ทริป A/B ประวัติ ราคาน้ำมัน", v -> { trips(); back = this::settings; });
         option(list, isHomeOn() ? "กลับไปใช้หน้าโฮมเดิม" : "ใช้เป็นหน้าโฮม",
@@ -984,7 +1156,7 @@ public class MainActivity extends Activity {
         option(list, "ตั้งค่าของเครื่อง", "Wi-Fi, Bluetooth, เสียง", v -> open(new Intent(Settings.ACTION_SETTINGS)));
 
         TextView about = text(26, DIM, false);
-        about.setText("Jazz Home 1.3 · อากาศและฝุ่น: Open-Meteo.com (ค่าจากแบบจำลอง ไม่ใช่สถานีวัด)\nส่งตำแหน่งแบบปัดเศษราว 11 กม. ให้ Open-Meteo เท่านั้น ข้อมูลทริปอยู่ในเครื่อง · ไม่เกี่ยวข้องกับ Honda");
+        about.setText("Jazz Home 1.4 · อากาศและฝุ่น: Open-Meteo.com (ค่าจากแบบจำลอง ไม่ใช่สถานีวัด)\nส่งตำแหน่งแบบปัดเศษราว 11 กม. ให้ Open-Meteo เท่านั้น ข้อมูลทริปอยู่ในเครื่อง · ไม่เกี่ยวข้องกับ Honda");
         about.setPadding(px(36), px(30), px(36), 0);
         list.addView(about);
     }
