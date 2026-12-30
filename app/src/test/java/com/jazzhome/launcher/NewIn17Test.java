@@ -192,7 +192,7 @@ public class NewIn17Test {
 
     @Test public void everyDesignHasTheSplitButton() throws Exception {
         install(ZLINK, "ZLink");
-        for (int i = 0; i <= ThemedHome.MINE; i++) {
+        for (int i = 0; i < ThemedHome.NAMES.length; i++) {
             Prefs.of(app).edit().putInt("template_day", i).putInt("template_night", i).putInt("template", i).commit();
             MainActivity a = start();
             settle(a);

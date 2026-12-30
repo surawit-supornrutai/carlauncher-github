@@ -103,6 +103,14 @@ enum Dial {
         return out;
     }
 
+    /** Two for the home screen, where only the engine's main values are asked for and the speed is shown already. */
+    static List<Dial> brief(Context c) {
+        List<Dial> out = new ArrayList<>();
+        for (Dial d : big(c)) if (out.size() < 2 && d != SPEED && (!d.engine() || d == RPM || d == WATER || d == VOLT || d == LOAD)) out.add(d);
+        for (Dial d : new Dial[] { AVERAGE, FORCE }) if (out.size() < 2 && !out.contains(d)) out.add(d);
+        return out;
+    }
+
     static List<Dial> small() { List<Dial> l = all(); return l.subList(0, Math.min(SMALL, l.size())); }
 
     /** Puts d in this place. If it is on the page already, the two change places. */

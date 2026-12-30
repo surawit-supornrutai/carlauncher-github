@@ -34,8 +34,8 @@ import java.util.Locale;
  * letters and icons keep their shape.
  */
 final class ThemedHome {
-    static final String[] NAMES = { "คลาสสิก", "สตูดิโอ", "พระอาทิตย์ตก", "ทางหลวง", "ทูโทน", "แสงเมือง", "สปอร์ต", "ทิวเขา", "จันทร์ทะเล", "อุโมงค์แสง", "กระจก ถนนเย็น", "กระจก จันทร์ทะเล", "กระจก แสงเมือง", "รูปของฉัน" };
-    static final int MINE = 13;
+    static final String[] NAMES = { "คลาสสิก", "สตูดิโอ", "พระอาทิตย์ตก", "ทางหลวง", "ทูโทน", "แสงเมือง", "สปอร์ต", "ทิวเขา", "จันทร์ทะเล", "อุโมงค์แสง", "กระจก ถนนเย็น", "กระจก จันทร์ทะเล", "กระจก แสงเมือง", "รูปของฉัน", "มินิมอล" };
+    static final int MINE = 13, CARDS = 14;
     private static final int L = Gravity.START | Gravity.CENTER_VERTICAL, C = Gravity.CENTER, END = Gravity.END | Gravity.CENTER_VERTICAL;
     private static final int WHITE = 0xFFFFFFFF, INK = 0xFF15171B, GREEN = 0xFF0C7A4B;
     private static final String[] DOCK = { "phone", "music", "radio", "extra1", "extra2", "apps", "mute", "sound", "light", "rest", "tune" };
@@ -47,6 +47,7 @@ final class ThemedHome {
     private final float sx, sy, u;
     private int panel = 0xB3171420, line = 0x33FFFFFF, text = WHITE, accent = WHITE, onAccent = INK;
     private float skew, round = 9;
+    private boolean plain; // no boxes behind small keys, and a round play key
     private int dark;    // the least darkness of the glass, 0 to 255
     private final Bitmap soft; // the blurred scene, or null for templates with solid panels
 
@@ -55,7 +56,7 @@ final class ThemedHome {
         sx = w / 640f; sy = h / 360f; u = Math.min(sx, sy);
         page = new FrameLayout(a);
         Bitmap own = template == MINE ? Photo.scene(a, w, h) : null, scene = own != null ? own : Backdrop.paint(template, w, h);
-        soft = template == 1 || template == 4 || template == 6 ? null : Glass.soften(scene);
+        soft = template == 1 || template == 4 || template == 6 || template == CARDS ? null : Glass.soften(scene);
         if (own != null) dark = Photo.shade(soft);
         page.setBackground(new BitmapDrawable(a.getResources(), scene));
         switch (template) {
@@ -71,6 +72,7 @@ final class ThemedHome {
             case 10: glass(false); break;
             case 11: glass(true); break;
             case MINE: mine(own != null); break;
+            case CARDS: cards(); break;
             default: glassCity();
         }
         refresh();
@@ -345,6 +347,134 @@ final class ThemedHome {
         strip(new String[] { "phone", "video", "music", "radio", "extra1", "extra2", "apps", "split", "dials", "light", "rest", "tune" }, 18, 302, 604, 50, 8);
     }
 
+    /** Black, quiet cards with one colour: the car on its road, two rings, the trip, the music. */
+    private void cards() {
+        look(0xFF14161A, 0, Prefs.color(a), WHITE);
+        round = 14;
+        plain = true;
+        final int dim = 0xFF9AA1AD;
+
+        frame(10, 10, 206, 288);
+        RoadView road = new RoadView(a);
+        live.add(() -> road.roll(a.rolling()));
+        put(road, 14, 108, 198, 188);
+        car(CarView.REAR, 48, 168, 130, 112);
+        speed(10, 10, 206, 78, 62, text, C);
+        light(page.getChildAt(page.getChildCount() - 1));
+        text = dim; unit(20, 84, 186, 18, C); text = WHITE;
+
+        frame(224, 10, 198, 92);
+        put(wide("maps", 15), 228, 12, 190, 46);
+        put(wide("home", 10.5f), 228, 58, 95, 40); put(wide("work", 10.5f), 323, 58, 95, 40);
+
+        frame(224, 110, 198, 110);
+        for (int i = 0; i < 2; i++) {
+            int n = i;
+            RingView ring = new RingView(a, accent);
+            live.add(() -> ring.show(Dial.brief(a).get(n)));
+            ring.setOnClickListener(v -> a.dials(false));
+            put(ring, 230 + i * 95, 117, 91, 98);
+        }
+
+        frame(224, 228, 198, 70);
+        small("ทริป A", 236, 236, 88, () -> MainActivity.far(Drive.a.km()));
+        small("ค่าน้ำมัน", 328, 236, 88, () -> MainActivity.baht(Fuel.cost(a, Drive.a.km())));
+        View trip = new View(a);
+        trip.setBackground(ripple(shape(0, round), round));
+        trip.setContentDescription("ทริป");
+        trip.setOnClickListener(v -> a.trips());
+        put(trip, 224, 228, 198, 42);
+        TextView note = words(9, dim, L);
+        note.setOnClickListener(v -> a.care());
+        note.setContentDescription("ดูแลรถ");
+        live.add(() -> {
+            String soon = Obd.hot() ? "น้ำร้อน " + Math.round(Obd.water()) + "°C จอดพักเครื่อง" : Care.soon(a);
+            MainActivity.put(note, soon != null ? soon : "ดูแลรถ");
+            note.setTextColor(soon != null ? 0xFFFFC04D : dim);
+        });
+        put(note, 236, 272, 180, 22);
+
+        frame(430, 10, 200, 92);
+        clock(442, 14, 120, 54, 40, L);
+        light(page.getChildAt(page.getChildCount() - 1));
+        text = dim;
+        date(443, 70, 90, 20, 10, L, false);
+        weather(540, 70, 78, 20);
+        status(580, 20, 40, 17);
+        text = WHITE;
+
+        View tint = new View(a);
+        int[] shown = { 0 };
+        live.add(() -> {
+            Bitmap b = a.music.cover;
+            int id = b == null ? -1 : b.getGenerationId();
+            if (id == shown[0]) return;
+            shown[0] = id;
+            int k = b == null ? panel : deep(b);
+            GradientDrawable d = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] { k, panel });
+            d.setCornerRadius(round * u);
+            tint.setBackground(d);
+        });
+        put(tint, 430, 110, 200, 188);
+        cover(442, 122, 64, 64);
+        titles(514, 122, 108, 64);
+        progress(442, 194, 176, 20);
+        keys(456, 228, 148, 48, 0, text, WHITE, INK, 0);
+
+        frame(10, 306, 620, 44);
+        List<String> ids = new ArrayList<>(java.util.Arrays.asList("phone", "music", "video", "radio", "extra1", "extra2", "split", "dials", "light", "rest", "apps", "tune"));
+        if (Shortcut.find("extra2").pickedIcon(a) == null) ids.remove("extra2"); // one empty place is enough
+        float each = 480f / ids.size();
+        for (int i = 0; i < ids.size(); i++) put(item(ids.get(i), 19, 0), 14 + i * each, 308, each, 40);
+        volume(502, 312, 120, 32);
+    }
+
+    private void weather(float x, float y, float w, float h) {
+        LinearLayout r = new LinearLayout(a);
+        r.setGravity(END);
+        ImageView i = glyph(R.drawable.ic_sun, text, 0);
+        TextView t = words(11, text, L);
+        r.addView(i, new LinearLayout.LayoutParams(Math.round(14 * u), Math.round(14 * u)));
+        t.setPadding(Math.round(4 * u), 0, 0, 0);
+        r.addView(t);
+        live.add(() -> {
+            boolean known = Weather.temperature != null && Weather.code != null;
+            r.setVisibility(known ? View.VISIBLE : View.INVISIBLE);
+            if (!known) return;
+            glyphOf(i, Weather.icon(Weather.code));
+            MainActivity.put(t, Weather.temperature + "°");
+            r.setContentDescription(Weather.temperature + "° " + Weather.words(Weather.code));
+        });
+        put(r, x, y, w, h);
+    }
+
+    private void light(View v) { ((TextView) v).setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL)); }
+
+    private void small(String name, float x, float y, float w, java.util.function.Supplier<String> now) {
+        TextView n = words(8.5f, 0xFF9AA1AD, L), v = words(13, text, L);
+        n.setText(name);
+        live.add(() -> MainActivity.put(v, now.get()));
+        put(n, x, y, w, 13);
+        put(v, x, y + 13, w, 20);
+    }
+
+    /** The colour of a cover, dark enough for white letters. */
+    static int deep(Bitmap b) {
+        Bitmap s = Bitmap.createScaledBitmap(b.getConfig() == Bitmap.Config.HARDWARE ? b.copy(Bitmap.Config.ARGB_8888, false) : b, 8, 8, true);
+        float red = 0, green = 0, blue = 0, all = .001f;
+        float[] hsv = new float[3];
+        for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) {
+            int k = s.getPixel(x, y);
+            Color.colorToHSV(k, hsv);
+            float weight = .05f + hsv[1] * hsv[2]; // the colours count, not the grey between them
+            red += Color.red(k) * weight; green += Color.green(k) * weight; blue += Color.blue(k) * weight; all += weight;
+        }
+        Color.colorToHSV(Color.rgb(Math.min(255, Math.round(red / all)), Math.min(255, Math.round(green / all)), Math.min(255, Math.round(blue / all))), hsv);
+        hsv[1] = Math.min(.75f, hsv[1]);
+        hsv[2] = Math.min(.36f, hsv[2]);
+        return Color.HSVToColor(hsv);
+    }
+
     // ---- parts ----
 
     /** A button with its own small piece of glass. */
@@ -422,7 +552,7 @@ final class ThemedHome {
     private void volume(float x, float y, float w, float h) {
         LinearLayout r = new LinearLayout(a);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView quiet = glyph(R.drawable.ic_volume, text, 9);
+        ImageView quiet = glyph(R.drawable.ic_volume, text, plain ? 7 : 9);
         quiet.setContentDescription("ปิดหรือเปิดเสียง");
         TextView less = words(20, text, C), now = words(13, text, C), more = words(20, text, C);
         less.setText("−"); more.setText("+");
@@ -432,7 +562,7 @@ final class ThemedHome {
         more.setOnClickListener(v -> { a.louder(true); refresh(); });
         View[] all = { quiet, less, now, more };
         for (int i = 0; i < 4; i++) {
-            if (i != 2) all[i].setBackground(ripple(shape(0x33FFFFFF, 30), 30));
+            if (i != 2) all[i].setBackground(ripple(shape(plain ? 0 : 0x33FFFFFF, 30), 30));
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, i == 2 ? .8f : 1);
             if (i > 0) p.leftMargin = Math.round(5 * u);
             r.addView(all[i], p);
@@ -665,10 +795,10 @@ final class ThemedHome {
         int inset = Math.round(Math.min(h * sy * .24f, 13 * u));
         for (int i = 0; i < 3; i++) {
             int k = i == 1 ? main : side;
-            all[i].setBackground(skew != 0 ? new Slant(k, 14 * u, 3 * u) : ripple(shape(k, Math.min(round, 7)), Math.min(round, 7)));
+            all[i].setBackground(skew != 0 ? new Slant(k, 14 * u, 3 * u) : ripple(shape(k, plain ? 40 : Math.min(round, 7)), plain ? 40 : Math.min(round, 7)));
             all[i].setPadding(0, inset, 0, inset);
             all[i].setContentDescription(say[i]);
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, i == 1 ? 1.25f : 1);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, i == 1 && !plain ? 1.25f : 1);
             if (i > 0) p.leftMargin = Math.round(skew != 0 ? -8 * u : gap * u);
             r.addView(all[i], p);
         }

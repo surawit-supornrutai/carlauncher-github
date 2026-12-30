@@ -36,6 +36,7 @@ final class Backdrop {
             case 11: d.sea(405); break;
             case 9: d.tunnel(); break;
             case 10: d.highway(false); break;
+            case ThemedHome.CARDS: d.fill(0xFF000000); break;
             default: d.fill(0xFF0B0E13);
         }
         return b;
