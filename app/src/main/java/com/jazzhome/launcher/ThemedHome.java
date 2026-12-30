@@ -318,7 +318,7 @@ final class ThemedHome {
         keys(song + 14, 178, 146, 52, 0, text, WHITE, INK, 8);
         volume(song + 12, 242, 150, 42);
         frame(14, 302, 612, 50);
-        strip(new String[] { "phone", "video", "music", "radio", "extra1", "extra2", "apps", "split", "dials", "light", "rest", "tune" }, 18, 302, 604, 50, 8);
+        strip(new String[] { "phone", "video", "music", "radio", "extra1", "extra2", "apps", "recent", "split", "dials", "light", "rest", "tune" }, 18, 302, 604, 50, 8);
     }
 
     private void glassCity() {
@@ -344,7 +344,7 @@ final class ThemedHome {
         volume(488, 200, 126, 38);
         care(476, 254, 150, 40);
         frame(14, 302, 612, 50);
-        strip(new String[] { "phone", "video", "music", "radio", "extra1", "extra2", "apps", "split", "dials", "light", "rest", "tune" }, 18, 302, 604, 50, 8);
+        strip(new String[] { "phone", "video", "music", "radio", "extra1", "extra2", "apps", "recent", "split", "dials", "light", "rest", "tune" }, 18, 302, 604, 50, 8);
     }
 
     /** Black, quiet cards with one colour: the car on its road, two rings, the trip, the music. */
@@ -385,12 +385,13 @@ final class ThemedHome {
         trip.setOnClickListener(v -> a.trips());
         put(trip, 224, 228, 198, 42);
         TextView note = words(9, dim, L);
-        note.setOnClickListener(v -> a.care());
-        note.setContentDescription("ดูแลรถ");
+        boolean[] fresh = { false };
+        note.setOnClickListener(v -> { if (fresh[0]) a.updates(); else a.care(); });
         live.add(() -> {
             String soon = Obd.hot() ? "น้ำร้อน " + Math.round(Obd.water()) + "°C จอดพักเครื่อง" : Care.soon(a);
-            MainActivity.put(note, soon != null ? soon : "ดูแลรถ");
-            note.setTextColor(soon != null ? 0xFFFFC04D : dim);
+            fresh[0] = soon == null && Update.newer != null;
+            MainActivity.put(note, soon != null ? soon : fresh[0] ? "มีรุ่นใหม่ " + Update.newer + " แตะเพื่ออัปเดต" : "ดูแลรถ");
+            note.setTextColor(soon != null || fresh[0] ? 0xFFFFC04D : dim);
         });
         put(note, 236, 272, 180, 22);
 
@@ -401,6 +402,9 @@ final class ThemedHome {
         date(443, 70, 90, 20, 10, L, false);
         weather(540, 70, 78, 20);
         status(580, 20, 40, 17);
+        TextView phone = words(9, dim, END);
+        live.add(() -> { String n = Phone.name(a); MainActivity.put(phone, n == null ? "" : n); });
+        put(phone, 556, 42, 64, 18);
         text = WHITE;
 
         View tint = new View(a);
@@ -422,7 +426,7 @@ final class ThemedHome {
         keys(456, 228, 148, 48, 0, text, WHITE, INK, 0);
 
         frame(10, 306, 620, 44);
-        List<String> ids = new ArrayList<>(java.util.Arrays.asList("phone", "music", "video", "radio", "extra1", "extra2", "split", "dials", "light", "rest", "apps", "tune"));
+        List<String> ids = new ArrayList<>(java.util.Arrays.asList("phone", "music", "video", "radio", "extra1", "extra2", "recent", "split", "dials", "light", "rest", "apps", "tune"));
         if (Shortcut.find("extra2").pickedIcon(a) == null) ids.remove("extra2"); // one empty place is enough
         float each = 480f / ids.size();
         for (int i = 0; i < ids.size(); i++) put(item(ids.get(i), 19, 0), 14 + i * each, 308, each, 40);
@@ -951,6 +955,7 @@ final class ThemedHome {
             case "sound": case "light": v.setOnClickListener(k -> a.soundAndLight()); break;
             case "rest": v.setOnClickListener(k -> a.rest()); break;
             case "tune": v.setOnClickListener(k -> a.settings()); break;
+            case "recent": v.setOnClickListener(k -> a.recent()); break;
             case "dials": v.setOnClickListener(k -> a.dials(false)); break;
             case "split": v.setOnClickListener(k -> a.setOff()); v.setOnLongClickListener(k -> { a.split(); return true; }); break;
             default: // home and work
@@ -967,6 +972,7 @@ final class ThemedHome {
             case "light": return "แสงจอ";
             case "rest": return "พักหน้าจอ";
             case "tune": return "ปรับแต่ง";
+            case "recent": return "ล่าสุด";
             case "dials": return "เกจ";
             case "split": return "แบ่งจอ";
             case "home": return "บ้าน";
@@ -983,6 +989,7 @@ final class ThemedHome {
             case "light": return R.drawable.ic_sun;
             case "rest": return R.drawable.ic_moon;
             case "tune": return R.drawable.ic_gear;
+            case "recent": return R.drawable.ic_recent;
             case "dials": return R.drawable.ic_gauge;
             case "split": return R.drawable.ic_split;
             case "home": return R.drawable.ic_home;

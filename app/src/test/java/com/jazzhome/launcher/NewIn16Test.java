@@ -215,6 +215,9 @@ public class NewIn16Test {
         assertTrue(shows(a, "ดาวน์โหลดและติดตั้งรุ่น 99.1"));
         shoot(a, "update-page");
         a.build(); a.refresh();
+        assertTrue(shows(a, "มีรุ่นใหม่ 99.1 แตะเพื่ออัปเดต")); // the minimal design, in words
+        Prefs.of(app).edit().putInt("template", 10).putInt("template_night", 10).commit();
+        a.build(); a.refresh();
         assertTrue(shows(a, "มีรุ่นใหม่"));
         shoot(a, "update-home");
     }

@@ -113,6 +113,7 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         if (located()) startDrive();
+        if (code == 4) { Phone.forget(); settings(); }
         if (code == 3) { startObd(); engine(); back = this::settings; }
     }
 
@@ -358,6 +359,7 @@ public class MainActivity extends Activity {
 
     void refresh() {
         if (Prefs.auto(this) && sheet == null && root.getWidth() > 0 && shown != Prefs.template(this)) { build(); return; }
+        Weather.listen(getApplicationContext());
         Weather.maybeLoad(Drive.last);
         Update.maybeCheck(this);
         music.refresh();
@@ -442,6 +444,21 @@ public class MainActivity extends Activity {
     /** The speed for the wheels: they rest behind an open page. */
     float rolling() { Integer v = speed(); return v == null || sheet != null || !Prefs.spin(this) ? 0 : v; }
     void speedTap() { if (located() && gpsOn()) race(); else fixLocation(); }
+    /** Back to an app that was open a moment ago. */
+    void recent() {
+        List<Shortcut.App> l = Recent.list(this);
+        LinearLayout c = sheet("แอปล่าสุด");
+        if (l.isEmpty()) { empty(c, "เปิดแอปจากหน้า Jazz Home แล้วจะขึ้นที่นี่"); return; }
+        GridView grid = new GridView(this);
+        grid.setNumColumns(3);
+        grid.setVerticalSpacing(px(24));
+        grid.setHorizontalSpacing(px(24));
+        grid.setPadding(0, px(40), 0, 0);
+        grid.setAdapter(new AppGrid(l));
+        grid.setOnItemClickListener((p, v, at, id) -> { closeSheet(); open(Shortcut.launch(l.get(at).component)); });
+        c.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
+    }
+
     void allApps() { apps("แอปทั้งหมด", a -> open(Shortcut.launch(a.component))); }
 
     String appName(String pkg) {
@@ -489,7 +506,7 @@ public class MainActivity extends Activity {
         if (a.getComponent() != null && a.getComponent().equals(b.getComponent())) { toast("เลือกแอปให้ต่างกันก่อน"); split(); return; }
         a.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         b.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
-        try { startActivities(new Intent[] { a, b }); } catch (RuntimeException e) { open(b); }
+        try { startActivities(new Intent[] { a, b }); Recent.note(this, a); Recent.note(this, b); } catch (RuntimeException e) { open(b); }
     }
 
     private Shortcut left() { return Shortcut.LEFT.picked(this) != null ? Shortcut.LEFT : Shortcut.find("video"); }
@@ -930,7 +947,14 @@ public class MainActivity extends Activity {
 
     // ---- engine figures ----
 
-    private boolean mayBluetooth() { return android.os.Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED; }
+    private boolean mayBluetooth() { return Phone.may(this); }
+
+    private void askBluetooth(int code) {
+        if (shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT) || !Prefs.of(this).getBoolean("asked_bt", false)) {
+            Prefs.of(this).edit().putBoolean("asked_bt", true).apply();
+            requestPermissions(new String[] { Manifest.permission.BLUETOOTH_CONNECT }, code);
+        } else open(appPage()); // refused twice: Android no longer asks
+    }
 
     private void startObd() {
         String which = Prefs.obd(this);
@@ -970,12 +994,7 @@ public class MainActivity extends Activity {
         android.bluetooth.BluetoothManager m = getSystemService(android.bluetooth.BluetoothManager.class);
         android.bluetooth.BluetoothAdapter radio = m == null ? null : m.getAdapter();
         if (radio == null) empty(list, "จอนี้ไม่เปิดให้แอปใช้บลูทูธ ต้องใช้ตัวอ่านแบบ Wi-Fi");
-        else if (!mayBluetooth()) option(list, "อนุญาตบลูทูธ", "เพื่อดูตัวอ่านที่จับคู่ไว้", v -> {
-            if (shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT) || !Prefs.of(this).getBoolean("asked_bt", false)) {
-                Prefs.of(this).edit().putBoolean("asked_bt", true).apply();
-                requestPermissions(new String[] { Manifest.permission.BLUETOOTH_CONNECT }, 3);
-            } else open(appPage()); // refused twice: Android no longer asks
-        });
+        else if (!mayBluetooth()) option(list, "อนุญาตบลูทูธ", "เพื่อดูตัวอ่านที่จับคู่ไว้", v -> askBluetooth(3));
         else try {
             for (android.bluetooth.BluetoothDevice d : radio.getBondedDevices()) {
                 String name = d.getName() == null ? d.getAddress() : d.getName();
@@ -1353,6 +1372,8 @@ public class MainActivity extends Activity {
         option(list, "ดูแลรถ", "จดเติมน้ำมัน ตั้งเตือนน้ำมันเครื่อง ภาษี ประกัน", v -> { care(); back = this::settings; });
         option(list, "ข้อมูลเครื่องยนต์ (OBD2)", "รอบเครื่อง อุณหภูมิน้ำ แบตเตอรี่ ต้องมีตัวอ่าน", v -> { engine(); back = this::settings; });
         option(list, "สำรองข้อมูล", "เก็บทริป ประวัติ และการตั้งค่าเป็นไฟล์", v -> { backup(); back = this::settings; });
+        if (!mayBluetooth()) option(list, "แสดงชื่อมือถือที่ต่ออยู่", "แตะเพื่ออนุญาตบลูทูธ", v -> askBluetooth(4));
+        option(list, "แอปล่าสุด", "กลับไปแอปที่เพิ่งเปิดจากหน้านี้", v -> { recent(); back = this::settings; });
         option(list, "หน้าเกจ", "เข็มวัดจาก GPS และจากเครื่องยนต์เมื่อมีตัวอ่าน OBD2", v -> { dials(false); back = this::settings; });
         option(list, "แบ่ง 2 จอ", pair(), v -> { split(); back = this::settings; });
         option(list, "โหมดสนามแข่ง", "ความเร็ว แรง G เวลา 0-100 กราฟ (แตะที่ความเร็วก็ได้)", v -> { race(); back = this::settings; });
@@ -1416,7 +1437,7 @@ public class MainActivity extends Activity {
     private Intent appPage() { return new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())); }
 
     void open(Intent i) {
-        try { startActivity(i); }
+        try { startActivity(i); Recent.note(this, i); }
         catch (RuntimeException e) { toast("เปิดไม่ได้ในเครื่องนี้"); } // missing, or not open to other apps
     }
 

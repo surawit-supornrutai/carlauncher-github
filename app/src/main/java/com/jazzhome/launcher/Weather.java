@@ -26,6 +26,34 @@ final class Weather {
     private static long nextAt, weatherAt, dustAt;
     private static boolean busy;
 
+    private static boolean listening;
+
+    /** The car often starts before its internet does. */
+    static void listen(android.content.Context c) {
+        if (listening) return;
+        listening = true;
+        try {
+            c.getSystemService(android.net.ConnectivityManager.class).registerDefaultNetworkCallback(new android.net.ConnectivityManager.NetworkCallback() {
+                private boolean good;
+                @Override public void onAvailable(android.net.Network n) { good = false; }
+                @Override public void onLost(android.net.Network n) { good = false; }
+                @Override public void onCapabilitiesChanged(android.net.Network n, android.net.NetworkCapabilities k) {
+                    boolean now = k.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+                    if (now && !good) new Handler(Looper.getMainLooper()).post(Weather::online);
+                    good = now;
+                }
+            });
+        } catch (RuntimeException e) { listening = false; } // it still tries again every minute
+    }
+
+    /** Do not wait for the next try, unless the figures are new enough. */
+    static void online() {
+        long now = SystemClock.elapsedRealtime();
+        if (temperature == null || pm25 == null || now - Math.min(weatherAt, dustAt) > EVERY_MS) nextAt = 0;
+    }
+    static boolean due() { return !busy && SystemClock.elapsedRealtime() >= nextAt; }
+    static void later(long ms) { nextAt = SystemClock.elapsedRealtime() + ms; }
+
     static void maybeLoad(Location l) {
         long now = SystemClock.elapsedRealtime();
         if (now - weatherAt > OLD_MS) { temperature = code = rain = null; sunset = null; next = null; }

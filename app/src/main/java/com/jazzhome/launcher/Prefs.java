@@ -9,7 +9,7 @@ final class Prefs {
     static int color(Context c) { return of(c).getInt("color", COLORS[0]); }
     /** The design to show now. 0 is the first one; the others are the picture templates of ThemedHome. */
     static int template(Context c) { return chosen(c, auto(c) && night()); }
-    static int chosen(Context c, boolean night) { return Math.max(0, Math.min(ThemedHome.NAMES.length - 1, of(c).getInt(night ? "template_night" : "template", night ? 11 : 10))); }
+    static int chosen(Context c, boolean night) { return Math.max(0, Math.min(ThemedHome.NAMES.length - 1, of(c).getInt(night ? "template_night" : "template", ThemedHome.CARDS))); }
     /** One design by day and another by night. */
     static boolean auto(Context c) { return of(c).getBoolean("auto", false); }
     static boolean night() {
