@@ -83,6 +83,7 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         front = true;
+        Start.phone = false;
         bars();
         if (located()) startDrive();
         else if (!asked) { asked = true; askLocation(); }
@@ -326,6 +327,8 @@ public class MainActivity extends Activity {
             } catch (PackageManager.NameNotFoundException ignored) { }
             r.addView(dockKey(label, s.icon, own, v -> tap(s), v -> { choose(s); return true; }), weighted(1, 18));
         }
+        if (Shortcut.hasCarPlay(this)) r.addView(dockKey("CarPlay", R.drawable.ic_phone, Shortcut.CARPLAY.pickedIcon(this), v -> open(Shortcut.CARPLAY.intent(this)), null), weighted(1, 18));
+        r.addView(dockKey("แบ่งจอ", R.drawable.ic_split, null, v -> setOff(), v -> { split(); return true; }), weighted(1, 18));
         return r;
     }
 
@@ -477,15 +480,40 @@ public class MainActivity extends Activity {
         catch (SecurityException e) { toast("เครื่องไม่ให้ปรับเสียงตอนนี้"); } // Do not disturb
     }
 
-    /** A video beside the map. Android decides whether the two may share the screen; otherwise the map is in front. */
+    /** Two apps beside each other. Android decides whether they may share the screen; otherwise the second is in front. */
     void setOff() {
-        Intent map = Shortcut.find("maps").intent(this), video = Shortcut.find("video").intent(this);
-        if (map == null) { choose(Shortcut.find("maps")); return; }
-        if (video == null) { toast("ยังไม่มีแอปวิดีโอ เปิดแผนที่ให้ก่อน"); open(map); return; }
-        video.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        map.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
-        try { startActivities(new Intent[] { video, map }); } catch (RuntimeException e) { open(map); }
+        Shortcut one = left(), two = right();
+        Intent a = one.intent(this), b = two.intent(this);
+        if (b == null) { choose(two); return; }
+        if (a == null) { toast("ยังไม่มีแอปวิดีโอ เปิดอีกแอปให้ก่อน"); open(b); return; }
+        if (a.getComponent() != null && a.getComponent().equals(b.getComponent())) { toast("เลือกแอปให้ต่างกันก่อน"); split(); return; }
+        a.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        b.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
+        try { startActivities(new Intent[] { a, b }); } catch (RuntimeException e) { open(b); }
     }
+
+    private Shortcut left() { return Shortcut.LEFT.picked(this) != null ? Shortcut.LEFT : Shortcut.find("video"); }
+    private Shortcut right() { return Shortcut.RIGHT.picked(this) != null ? Shortcut.RIGHT : Shortcut.find("maps"); }
+    String pair() { return left().name(this) + " คู่กับ" + (right().id.equals("maps") && right().picked(this) == null ? "แผนที่" : " " + right().name(this)); }
+
+    /** Which two apps. */
+    void split() {
+        LinearLayout list = scrolling(sheet("แบ่ง 2 จอ"));
+        option(list, "แอปที่ 1: " + left().name(this), "แตะเพื่อเลือกแอปอื่น", v -> pickPair(Shortcut.LEFT));
+        option(list, "แอปที่ 2: " + right().name(this), "แตะเพื่อเลือกแอปอื่น เช่น เพลง", v -> pickPair(Shortcut.RIGHT));
+        option(list, "เปิดคู่กันเลย", pair(), v -> setOff());
+        if (Shortcut.LEFT.picked(this) != null || Shortcut.RIGHT.picked(this) != null)
+            option(list, "กลับไปใช้คู่เดิม", "วิดีโอคู่กับแผนที่", v -> { Runnable from = back; Shortcut.LEFT.pick(this, null); Shortcut.RIGHT.pick(this, null); build(); split(); back = from; });
+        empty(list, "ใช้ได้เมื่อทั้งจอและแอปทั้งสองยอมให้แบ่งจอ" + (android.os.Build.VERSION.SDK_INT < 32 ? " จอนี้เป็น Android รุ่นที่มักเปิดได้ทีละแอป ถ้าแบ่งไม่ได้ให้ใช้ปุ่มแบ่งจอของเครื่อง" : ""));
+        empty(list, "วิดีโอสำหรับคนนั่งข้าง หรือดูตอนจอด");
+    }
+
+    private void pickPair(Shortcut s) {
+        Runnable from = back;
+        apps("เลือก" + s.label, a -> { s.pick(this, a.component); build(); split(); back = from; });
+        back = () -> { split(); back = from; };
+    }
+
 
     /** Home or work: drive there, or ask where it is the first time. */
     void goTo(String id) {
@@ -670,6 +698,62 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    // ---- gauges ----
+
+    void dials(boolean all) {
+        closeSheet();
+        FrameLayout f = new FrameLayout(this);
+        f.setClickable(true);
+        DialsView view = new DialsView(this, all, i -> pickDial(i), () -> { if (Dial.withEngine()) again(() -> dials(!all)); });
+        f.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout keys = row();
+        TextView other = headKey(all ? "เกจหลัก" : "เกจทั้งหมด", v -> again(() -> dials(!all)));
+        keys.addView(other, headSize(210));
+        keys.addView(headKey("สี", v -> { Prefs.of(this).edit().putBoolean("dials_red", !Prefs.redDials(this)).apply(); again(() -> dials(all)); }), headSize(100));
+        keys.addView(headKey("ล้างค่า", v -> { DialsView.forget(); view.invalidate(); }), headSize(160));
+        ImageView x = icon(R.drawable.ic_close, TEXT, 26);
+        x.setBackground(button(CARD, 24));
+        x.setContentDescription("ปิด");
+        x.setOnClickListener(v -> leave());
+        keys.addView(x, headSize(96));
+        FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        at.setMargins(0, px(18), px(40), 0);
+        f.addView(keys, at);
+        root.addView(f, new FrameLayout.LayoutParams(-1, -1));
+        sheet = f;
+        sheetNumber++;
+        live.add(() -> {
+            boolean engine = Dial.withEngine();
+            other.setVisibility(engine ? View.VISIBLE : View.GONE);
+            keys.getChildAt(2).setVisibility(engine && all ? View.VISIBLE : View.GONE);
+            view.show(engine ? "OBD2 เชื่อมต่อแล้ว" : Prefs.obd(this).isEmpty() ? "วัดจาก GPS" + (Drive.fresh() ? "" : " · " + gpsNote()) : "วัดจาก GPS · รอตัวอ่าน OBD2", hhmm(System.currentTimeMillis()));
+        });
+        refresh();
+    }
+
+    private TextView headKey(String name, View.OnClickListener tap) {
+        TextView t = text(28, TEXT, true);
+        t.setText(name);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(button(CARD, 24));
+        t.setOnClickListener(tap);
+        return t;
+    }
+
+    private LinearLayout.LayoutParams headSize(float w) { LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(px(w), px(96)); p.leftMargin = px(14); return p; }
+
+    void pickDial(int place) {
+        Runnable from = back;
+        List<Dial> now = Dial.big(this);
+        LinearLayout list = scrolling(sheet("เปลี่ยน “" + now.get(place).name + "” เป็น"));
+        back = () -> { dials(false); back = from; };
+        for (Dial d : Dial.all()) {
+            if (d == now.get(place)) continue;
+            option(list, d.name, (d.unit.isEmpty() ? "" : d.unit + " · ") + (d.engine() ? "จากเครื่องยนต์" : "จาก GPS") + (now.contains(d) ? " · อยู่บนหน้าแล้ว จะสลับที่กัน" : ""), v -> { Dial.choose(this, place, d); dials(false); back = from; });
+        }
+        if (!Dial.withEngine()) empty(list, "เสียบตัวอ่าน OBD2 แล้วจะมีค่าเครื่องยนต์ให้เลือกเพิ่ม");
+    }
+
     // ---- the owner's picture ----
 
     void photo() {
@@ -715,18 +799,21 @@ public class MainActivity extends Activity {
 
     void starting() {
         LinearLayout list = scrolling(sheet("เมื่อสตาร์ทรถ"));
-        boolean home = Prefs.startHome(this), map = Prefs.startMap(this);
-        option(list, "กลับมาหน้า Jazz Home เอง: " + (home ? "เปิด" : "ปิด"), "กันแอปเพลงหรือวิทยุของจอเปิดมาบัง", v -> startSwitch("start_home", !home));
-        option(list, "เปิดแผนที่เอง: " + (map ? "เปิด" : "ปิด"), "เปิดแผนที่หลังจอพร้อมราว 8 วินาที ถ้าแตะหน้า Jazz Home ก่อนจะไม่เปิด", v -> startSwitch("start_map", !map));
-        if ((home || map) && !Start.allowed(this)) option(list, "ต้องให้สิทธิ์ก่อน: แสดงทับแอปอื่น", "Android 10 ขึ้นไปไม่ให้แอปเปิดตัวเองถ้าไม่มีสิทธิ์นี้ แตะแล้วเปิดสวิตช์ Jazz Home", v -> askOverlay());
+        boolean home = Prefs.startHome(this), carplay = Shortcut.hasCarPlay(this);
+        String then = Prefs.startOpen(this), next = then.isEmpty() ? "maps" : then.equals("maps") && carplay ? "carplay" : "";
+        option(list, "กลับมาหน้า Jazz Home เอง: " + (home ? "เปิด" : "ปิด"), "กันแอปเพลงหรือวิทยุของจอเปิดมาบัง", v -> { Prefs.of(this).edit().putBoolean("start_home", !home).apply(); startSwitched(!home); });
+        option(list, "แล้วเปิดต่อ: " + (then.isEmpty() ? "ไม่เปิด" : then.equals("maps") ? "แผนที่" : "CarPlay"), "แตะเพื่อเปลี่ยน" + (carplay ? "เป็นแผนที่หรือ CarPlay" : "") + " เปิดหลังจอพร้อมราว 8 วินาที ถ้าแตะหน้า Jazz Home ก่อนจะไม่เปิด",
+            v -> { Prefs.of(this).edit().putString("start_open", next).apply(); startSwitched(!next.isEmpty()); });
+        if ((home || !then.isEmpty()) && !Start.allowed(this)) option(list, "ต้องให้สิทธิ์ก่อน: แสดงทับแอปอื่น", "Android 10 ขึ้นไปไม่ให้แอปเปิดตัวเองถ้าไม่มีสิทธิ์นี้ แตะแล้วเปิดสวิตช์ Jazz Home", v -> askOverlay());
         List<String> notes = Start.notes(this);
         empty(list, "ลองครั้งแรกตอนจอดอยู่ และดูว่ากล้องถอยหลังยังขึ้นตามปกติ ถ้าถูกบังให้ปิดสวิตช์ข้างบน");
         empty(list, notes.isEmpty() ? "ยังไม่เคยได้รับสัญญาณสตาร์ทจากจอนี้ ถ้าดับแล้วสตาร์ทใหม่ยังไม่ขึ้น แปลว่าจอนี้ใช้สัญญาณแบบอื่น" : "สัญญาณสตาร์ทที่จอนี้ส่งมา");
         for (String n : notes) { int cut = n.indexOf(' '); long at = Long.parseLong(n.substring(0, cut)); empty(list, day(at) + " " + hhmm(at) + "  " + n.substring(cut + 1)); }
+        String z = Start.memory(this).getString("zlink", "");
+        if (!z.isEmpty()) empty(list, "ZLink แจ้งล่าสุด: " + z);
     }
 
-    private void startSwitch(String key, boolean on) {
-        Prefs.of(this).edit().putBoolean(key, on).apply();
+    private void startSwitched(boolean on) {
         again(this::starting);
         if (on && !Start.allowed(this)) toast("เหลืออีกขั้น: ให้สิทธิ์แสดงทับแอปอื่น");
     }
@@ -980,6 +1067,14 @@ public class MainActivity extends Activity {
         zero.setGravity(Gravity.CENTER);
         zero.setBackground(button(CARD, 26));
         zero.setOnClickListener(v -> { Drive.race.reset(); view.invalidate(); });
+        TextView round = text(30, TEXT, true);
+        round.setText("เกจ");
+        round.setGravity(Gravity.CENTER);
+        round.setBackground(button(CARD, 26));
+        round.setOnClickListener(v -> again(() -> dials(false)));
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(px(130), px(108));
+        rp.rightMargin = px(16);
+        keys.addView(round, rp);
         keys.addView(zero, new LinearLayout.LayoutParams(px(180), px(108)));
         ImageView x = icon(R.drawable.ic_close, TEXT, 28);
         x.setBackground(button(CARD, 26));
@@ -1249,7 +1344,7 @@ public class MainActivity extends Activity {
 
         option(list, "เลือกหน้าตา: " + ThemedHome.NAMES[Prefs.template(this)], "มี " + ThemedHome.NAMES.length + " แบบ ตั้งให้สลับกลางวัน/กลางคืนเองได้", v -> { templates(); back = this::settings; });
         option(list, "รูปพื้นหลังของฉัน", "ใช้รูปรถหรือรูปครอบครัวเป็นหน้าหลัก", v -> { photo(); back = this::settings; });
-        option(list, "เมื่อสตาร์ทรถ", "กลับมาหน้า Jazz Home และเปิดแผนที่ให้เอง", v -> { starting(); back = this::settings; });
+        option(list, "เมื่อสตาร์ทรถ", "กลับมาหน้า Jazz Home เปิดแผนที่หรือ CarPlay ให้เอง", v -> { starting(); back = this::settings; });
         String[] glass = { "ใส", "กลาง", "ทึบ" };
         int level = Prefs.glass(this);
         option(list, "กระจก: " + glass[level], "ใสสวยตอนกลางคืน ทึบอ่านง่ายตอนแดดจ้า", v -> { Prefs.of(this).edit().putInt("glass", (level + 1) % 3).apply(); build(); settings(); });
@@ -1258,6 +1353,8 @@ public class MainActivity extends Activity {
         option(list, "ดูแลรถ", "จดเติมน้ำมัน ตั้งเตือนน้ำมันเครื่อง ภาษี ประกัน", v -> { care(); back = this::settings; });
         option(list, "ข้อมูลเครื่องยนต์ (OBD2)", "รอบเครื่อง อุณหภูมิน้ำ แบตเตอรี่ ต้องมีตัวอ่าน", v -> { engine(); back = this::settings; });
         option(list, "สำรองข้อมูล", "เก็บทริป ประวัติ และการตั้งค่าเป็นไฟล์", v -> { backup(); back = this::settings; });
+        option(list, "หน้าเกจ", "เข็มวัดจาก GPS และจากเครื่องยนต์เมื่อมีตัวอ่าน OBD2", v -> { dials(false); back = this::settings; });
+        option(list, "แบ่ง 2 จอ", pair(), v -> { split(); back = this::settings; });
         option(list, "โหมดสนามแข่ง", "ความเร็ว แรง G เวลา 0-100 กราฟ (แตะที่ความเร็วก็ได้)", v -> { race(); back = this::settings; });
         option(list, "ทริปและค่าน้ำมัน", "ทริป A/B ประวัติ ราคาน้ำมัน", v -> { trips(); back = this::settings; });
         option(list, isHomeOn() ? "กลับไปใช้หน้าโฮมเดิม" : "ใช้เป็นหน้าโฮม",
@@ -1267,7 +1364,7 @@ public class MainActivity extends Activity {
         option(list, "สิทธิ์แสดงชื่อเพลง: " + (music.allowed ? "เปิดแล้ว" : "ยังไม่เปิด"), "อ่านเฉพาะชื่อเพลง ไม่อ่านข้อความแจ้งเตือน",
             v -> open(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")));
         option(list, "สิทธิ์ของแอป", "ตำแหน่ง และ Allow restricted settings (เมนู 3 จุดมุมขวาบน)", v -> open(appPage()));
-        option(list, "คืนค่าปุ่มลัด", "ให้ปุ่มด้านล่างกลับไปเป็นแบบแรก", v -> { for (Shortcut s : Shortcut.ALL) s.pick(this, null); build(); toast("คืนค่าแล้ว"); });
+        option(list, "คืนค่าปุ่มลัด", "ให้ปุ่มด้านล่างกลับไปเป็นแบบแรก", v -> { for (Shortcut s : Shortcut.ALL) s.pick(this, null); Shortcut.LEFT.pick(this, null); Shortcut.RIGHT.pick(this, null); build(); toast("คืนค่าแล้ว"); });
         option(list, "ตรวจข้อมูลรถ", "ดูว่าจอนี้อ่านค่าอะไรจากรถได้", v -> { carInfo(); back = this::settings; });
         option(list, "อัปเดต", "ใช้อยู่รุ่น " + Update.mine(this), v -> { updates(); back = this::settings; });
         option(list, "สัญญาอนุญาต", "ส่วนที่นำมาจาก CarOps (MIT)", v -> licences());

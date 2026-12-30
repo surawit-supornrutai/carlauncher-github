@@ -316,7 +316,7 @@ final class ThemedHome {
         keys(song + 14, 178, 146, 52, 0, text, WHITE, INK, 8);
         volume(song + 12, 242, 150, 42);
         frame(14, 302, 612, 50);
-        strip(new String[] { "phone", "video", "music", "radio", "extra1", "extra2", "apps", "light", "rest", "tune" }, 18, 302, 604, 50, 8);
+        strip(new String[] { "phone", "video", "music", "radio", "extra1", "extra2", "apps", "split", "dials", "light", "rest", "tune" }, 18, 302, 604, 50, 8);
     }
 
     private void glassCity() {
@@ -342,7 +342,7 @@ final class ThemedHome {
         volume(488, 200, 126, 38);
         care(476, 254, 150, 40);
         frame(14, 302, 612, 50);
-        strip(new String[] { "phone", "video", "music", "radio", "extra1", "extra2", "apps", "light", "rest", "tune" }, 18, 302, 604, 50, 8);
+        strip(new String[] { "phone", "video", "music", "radio", "extra1", "extra2", "apps", "split", "dials", "light", "rest", "tune" }, 18, 302, 604, 50, 8);
     }
 
     // ---- parts ----
@@ -721,10 +721,11 @@ final class ThemedHome {
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(Math.round(7 * u), 0, 0, 0);
         TextView t = words(14, onAccent, L), s = words(8, onAccent, L);
-        t.setText("ออกเดินทาง"); s.setText("YouTube คู่กับแผนที่");
+        t.setText("ออกเดินทาง"); s.setText(a.pair());
         c.addView(t); c.addView(s);
         r.addView(c);
         r.setOnClickListener(v -> a.setOff());
+        r.setOnLongClickListener(v -> { a.split(); return true; });
         put(r, x, y, w, h);
         return r;
     }
@@ -820,6 +821,8 @@ final class ThemedHome {
             case "sound": case "light": v.setOnClickListener(k -> a.soundAndLight()); break;
             case "rest": v.setOnClickListener(k -> a.rest()); break;
             case "tune": v.setOnClickListener(k -> a.settings()); break;
+            case "dials": v.setOnClickListener(k -> a.dials(false)); break;
+            case "split": v.setOnClickListener(k -> a.setOff()); v.setOnLongClickListener(k -> { a.split(); return true; }); break;
             default: // home and work
                 v.setOnClickListener(k -> a.goTo(id));
                 v.setOnLongClickListener(k -> { a.place(id); return true; });
@@ -834,6 +837,8 @@ final class ThemedHome {
             case "light": return "แสงจอ";
             case "rest": return "พักหน้าจอ";
             case "tune": return "ปรับแต่ง";
+            case "dials": return "เกจ";
+            case "split": return "แบ่งจอ";
             case "home": return "บ้าน";
             case "work": return "ที่ทำงาน";
             default: throw new IllegalArgumentException(id);
@@ -848,6 +853,8 @@ final class ThemedHome {
             case "light": return R.drawable.ic_sun;
             case "rest": return R.drawable.ic_moon;
             case "tune": return R.drawable.ic_gear;
+            case "dials": return R.drawable.ic_gauge;
+            case "split": return R.drawable.ic_split;
             case "home": return R.drawable.ic_home;
             default: return R.drawable.ic_work;
         }

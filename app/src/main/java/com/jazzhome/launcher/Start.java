@@ -14,17 +14,21 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * What happens when the car is started: this app comes to the front, and the map if wanted.
+ * What happens when the car is started: this app comes to the front, and the map or CarPlay if wanted.
  * A unit either boots, or wakes from sleep. Waking is told by the screen going on, and by some makers with a message of their own.
  */
 public final class Start extends BroadcastReceiver {
     /** Sent by some units when the ignition is switched on. Which unit sends which is known only from trying. */
     private static final String[] MAKERS = { "com.fyt.boot.ACCON", "com.glsx.boot.ACCON", "com.cayboy.action.ACC_ON", "com.carboy.action.ACC_ON",
         "com.nwd.ACTION_OS_WAKE_UP", "android.intent.action.ACTION_BOOT_IPO", "autochips.intent.action.QB_POWERON" };
+    /** ZLink is said to tell with this when CarPlay appears and goes. Not proven on a real unit, so the last word is shown on the settings page. */
+    private static final String ZLINK = "com.zjinnova.zlink";
     static final long SLEPT_MS = 60_000, FIRST_MS = 2_000, SECOND_MS = 8_000;
 
     private static final Handler later = new Handler(Looper.getMainLooper());
     private static boolean listening;
+    /** CarPlay is on the screen, as far as is known. */
+    static boolean phone;
     private static Runnable finish;
     private static long offAt = -1, wokeAt = -1;
 
@@ -35,6 +39,7 @@ public final class Start extends BroadcastReceiver {
         IntentFilter f = new IntentFilter(Intent.ACTION_SCREEN_ON);
         f.addAction(Intent.ACTION_SCREEN_OFF);
         for (String m : MAKERS) f.addAction(m);
+        f.addAction(ZLINK);
         context.getApplicationContext().registerReceiver(new Start(), f);
     }
 
@@ -47,7 +52,8 @@ public final class Start extends BroadcastReceiver {
         String what = i.getAction();
         if (what == null) return;
         long now = SystemClock.elapsedRealtime();
-        if (what.equals(Intent.ACTION_SCREEN_OFF)) { offAt = now; cancel(); return; }
+        if (what.equals(Intent.ACTION_SCREEN_OFF)) { offAt = now; phone = false; cancel(); return; }
+        if (what.equals(ZLINK)) { zlink(c, i.getStringExtra("status")); return; }
         if (what.equals(Intent.ACTION_SCREEN_ON)) {
             boolean slept = offAt >= 0 && now - offAt >= SLEPT_MS; // shorter: somebody only rested the screen
             offAt = -1;
@@ -63,25 +69,34 @@ public final class Start extends BroadcastReceiver {
         if (wokeAt >= 0 && now - wokeAt < SLEPT_MS) { done.run(); return; } // the same start, told twice
         wokeAt = now;
         note(c, why);
-        boolean home = Prefs.startHome(c), map = Prefs.startMap(c);
-        if (!home && !map) { done.run(); return; }
+        boolean home = Prefs.startHome(c);
+        String open = Prefs.startOpen(c);
+        if (!home && open.isEmpty()) { done.run(); return; }
         cancel();
         finish = done;
         if (home) later.postDelayed(() -> front(c), FIRST_MS);
         // Later once more: the unit's own radio or music often opens a few seconds after the start.
-        later.postDelayed(() -> { if (map) map(c); else front(c); cancel(); }, SECOND_MS);
+        later.postDelayed(() -> { if (open.isEmpty()) front(c); else open(c, open); cancel(); }, SECOND_MS);
     }
 
     /** Somebody is using the screen: do not take it away. */
     static void cancel() { later.removeCallbacksAndMessages(null); Runnable f = finish; finish = null; if (f != null) f.run(); }
 
     private static void front(Context c) {
-        if (MainActivity.front) return;
+        if (MainActivity.front || phone) return; // never over CarPlay
         go(c, new Intent(c, MainActivity.class));
     }
 
-    private static void map(Context c) {
-        Intent i = Shortcut.find("maps").intent(c);
+    private static void zlink(Context c, String status) {
+        if (status == null) return;
+        if (status.equals("MAIN_PAGE_SHOW")) phone = true;
+        if (status.equals("MAIN_PAGE_HIDDEN") || status.startsWith("DISCONNECT") || status.startsWith("EXIT")) phone = false;
+        memory(c).edit().putString("zlink", status.substring(0, Math.min(30, status.length()))).apply();
+    }
+
+    private static void open(Context c, String what) {
+        if (phone) return;
+        Intent i = what.equals("carplay") ? Shortcut.CARPLAY.intent(c) : Shortcut.find("maps").intent(c);
         if (i != null) go(c, i);
     }
 
@@ -101,5 +116,5 @@ public final class Start extends BroadcastReceiver {
         return s.isEmpty() ? new ArrayList<>() : new ArrayList<>(java.util.Arrays.asList(s.split("\n")));
     }
 
-    static void forget() { cancel(); offAt = wokeAt = -1; }
+    static void forget() { cancel(); phone = false; offAt = wokeAt = -1; }
 }

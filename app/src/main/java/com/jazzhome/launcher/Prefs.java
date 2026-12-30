@@ -24,7 +24,9 @@ final class Prefs {
     static boolean spin(Context c) { return of(c).getBoolean("spin", true); }
     /** After the car is started: come to the front, open the map. */
     static boolean startHome(Context c) { return of(c).getBoolean("start_home", false); }
-    static boolean startMap(Context c) { return of(c).getBoolean("start_map", false); }
+    /** What to open after the start: "" nothing, "maps" or "carplay". Version 1.6 knew only the map. */
+    static String startOpen(Context c) { return of(c).getString("start_open", of(c).getBoolean("start_map", false) ? "maps" : ""); }
+    static boolean redDials(Context c) { return of(c).getBoolean("dials_red", false); }
     static boolean updates(Context c) { return of(c).getBoolean("updates", true); }
     /** Which part of a tall picture to show: 0 top, 1 middle, 2 bottom. */
     static int photoPlace(Context c) { return Math.max(0, Math.min(2, of(c).getInt("photo_place", 1))); }

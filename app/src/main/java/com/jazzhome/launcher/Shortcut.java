@@ -32,6 +32,22 @@ final class Shortcut {
         new Shortcut("extra2", "เพิ่มแอป", R.drawable.ic_plus, null),
     };
 
+    /** The app that shows an iPhone's CarPlay, if the unit came with one. It takes the first free place among the extra buttons. */
+    static final Shortcut CARPLAY = new Shortcut("carplay", "CarPlay", R.drawable.ic_phone, null, "com.zjinnova.zlink", "cn.manstep.phonemirrorBox", "com.carbit.link");
+    /** The two apps of the split screen. */
+    static final Shortcut LEFT = new Shortcut("pair_left", "แอปที่ 1", R.drawable.ic_video, null), RIGHT = new Shortcut("pair_right", "แอปที่ 2", R.drawable.ic_nav, null);
+
+    static boolean hasCarPlay(Context c) { return CARPLAY.intent(c) != null; }
+
+    /** This button, or CarPlay standing in for it. */
+    private Shortcut acting(Context c) {
+        if (!id.startsWith("extra") || picked(c) != null) return this;
+        Intent i = CARPLAY.intent(c);
+        if (i == null || id.equals("extra2") && find("extra1").picked(c) == null) return this;
+        for (Shortcut s : ALL) { ComponentName n = s.picked(c); if (n != null && n.getPackageName().equals(i.getComponent().getPackageName())) return this; } // it has a button already
+        return CARPLAY;
+    }
+
     static Shortcut find(String id) {
         for (Shortcut s : ALL) if (s.id.equals(id)) return s;
         return null;
@@ -39,11 +55,14 @@ final class Shortcut {
 
     Drawable pickedIcon(Context c) {
         ComponentName n = picked(c);
+        if (this != CARPLAY && acting(c) == CARPLAY) return CARPLAY.pickedIcon(c);
+        if (this == CARPLAY && n == null) n = intent(c) == null ? null : intent(c).getComponent();
         try { return n == null ? null : c.getPackageManager().getActivityIcon(n); }
         catch (PackageManager.NameNotFoundException e) { return null; }
     }
 
     String name(Context c) {
+        if (acting(c) == CARPLAY) return CARPLAY.label;
         ComponentName n = picked(c);
         try { return n == null ? label : String.valueOf(c.getPackageManager().getActivityInfo(n, 0).loadLabel(c.getPackageManager())); }
         catch (PackageManager.NameNotFoundException e) { return label; }
@@ -62,6 +81,7 @@ final class Shortcut {
 
     /** Null means nothing suitable is installed, so ask. */
     Intent intent(Context c) {
+        if (acting(c) == CARPLAY && this != CARPLAY) return CARPLAY.intent(c);
         ComponentName n = picked(c);
         if (n != null) return launch(n);
         for (String p : guesses) {

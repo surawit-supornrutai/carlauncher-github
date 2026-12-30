@@ -30,14 +30,35 @@ final class Obd {
     static final int REDLINE = 6500;
     static final int HOT = 110;
     static volatile Phase state = Phase.OFF;
-    private static final int RPM = 0, WATER = 1, LOAD = 2, VOLT = 3;
-    private static final float[] value = new float[4];
-    private static final long[] at = new long[4];
+    static final int RPM = 0, WATER = 1, LOAD = 2, VOLT = 3, INTAKE = 4, THROTTLE = 5, TIMING = 6, SHORT = 7, LONG = 8, MANIFOLD = 9, LAMBDA = 10, OXYGEN = 11, FUEL = 12, AIR = 13, SPEED = 14;
+    /** The questions, in the order of the numbers above. The battery is measured by the reader itself. */
+    private static final String[] PID = { "0C", "05", "04", null, "0F", "11", "0E", "06", "07", "0B", "44", "14", "5E", "10", "0D" };
+    private static final int[] ALWAYS = { WATER, VOLT, LOAD };
+    private static final float[] value = new float[PID.length];
+    private static final long[] at = new long[PID.length];
+    /** What this car says it can tell, by question number; null until it has said so. */
+    private static volatile boolean[] can;
+    private static volatile int[] wanted = {};
     private static Worker worker;
 
     private static synchronized Float get(int i, long keep) { return at[i] != 0 && SystemClock.elapsedRealtime() - at[i] < keep ? (Float) value[i] : null; }
     private static synchronized void set(int i, Float v) { if (v != null) { value[i] = v; at[i] = Math.max(1, SystemClock.elapsedRealtime()); } }
-    private static synchronized void clear() { java.util.Arrays.fill(at, 0); }
+    private static synchronized void clear() { java.util.Arrays.fill(at, 0); can = null; }
+    static Float get(int i) { return get(i, i == RPM ? 3_000 : 15_000); }
+
+    static boolean tells(int i) {
+        boolean[] c = can;
+        return c != null && (PID[i] == null || c[Integer.parseInt(PID[i], 16)] || i == OXYGEN && c[0x15]);
+    }
+
+    /** The gauges on the screen. The fewer are asked for, the more often each one is answered. */
+    static void want(int... which) { wanted = which; }
+
+    /** Litres an hour: from the car, or from the air it breathes at 14.7 to 1 with petrol of 745 g a litre. */
+    static Float fuel() {
+        Float f = get(FUEL), a = get(AIR);
+        return f != null ? f : a == null ? null : (Float) (a * 3600 / (14.7f * 745));
+    }
     /** Null when not known now: an old number must never look like a true one. */
     static Float rpm() { return get(RPM, 3_000); }
     static Float water() { return get(WATER, 15_000); }
@@ -129,10 +150,11 @@ final class Obd {
             ask(l, "ATZ", 5_000);
             for (String s : new String[] { "ATE0", "ATL0", "ATS0", "ATH0", "ATSP0" }) ask(l, s, 3_000);
             boolean car = false;
-            int missed = 0;
+            int missed = 0, next = 0;
             for (int turn = 0; alive; turn++) {
                 if (!car) {
                     car = parse(ask(l, "0100", 15_000), "00", 4) != null;
+                    if (car) { boolean[] c = learn(l); synchronized (Obd.class) { if (alive && worker == this) can = c; } }
                     say(car ? Phase.READY : Phase.NO_CAR);
                     if (!car) { sleep(4_000); continue; }
                 }
@@ -140,13 +162,30 @@ final class Obd {
                 keep(RPM, r);
                 missed = r == null ? missed + 1 : 0;
                 if (missed > 5) { car = false; missed = 0; continue; }
-                if (turn % 4 == 0) switch (turn / 4 % 3) {
-                    case 0: keep(WATER, number(ask(l, "0105", 3_000), "05")); break;
-                    case 1: keep(VOLT, volts(ask(l, "ATRV", 3_000))); break;
-                    default: keep(LOAD, number(ask(l, "0104", 3_000), "04"));
+                int[] list = wanted;
+                boolean open = list.length > 0;
+                if (open || turn % 4 == 0) {
+                    // The water is asked for now and then whatever is on the screen: the home screen warns when it boils.
+                    int i = open && turn % 16 == 0 ? WATER : open ? list[next++ % list.length] : ALWAYS[next++ % 3];
+                    if (i == VOLT) keep(VOLT, volts(ask(l, "ATRV", 3_000)));
+                    else if (i != RPM && (tells(i) || i == WATER || i == LOAD)) {
+                        String pid = i == OXYGEN && !can[0x14] ? "15" : PID[i];
+                        keep(i, number(ask(l, "01" + pid, 3_000), pid));
+                    }
                 }
-                sleep(60);
+                sleep(open ? 20 : 60);
             }
+        }
+
+        /** Asks which questions the car answers. Each answer has 32 of them, the last telling whether there are more. */
+        private boolean[] learn(Link l) throws IOException, InterruptedException {
+            boolean[] c = new boolean[256];
+            for (int from = 0; from <= 0x40; from += 0x20) {
+                if (from > 0 && !c[from]) break;
+                String pid = String.format(Locale.US, "%02X", from);
+                mark(c, from, ask(l, "01" + pid, 5_000), pid);
+            }
+            return c;
         }
 
         /** The reader ends every answer with the sign >. */
@@ -180,12 +219,27 @@ final class Obd {
         return null;
     }
 
+    /** More than one computer in the car may answer, each for itself. */
+    static void mark(boolean[] c, int from, String reply, String pid) {
+        for (String line : reply.split("[\r\n]+")) {
+            int[] v = parse(line, pid, 4);
+            if (v != null) for (int i = 0; i < 32; i++) c[from + 1 + i] |= (v[i / 8] >> 7 - i % 8 & 1) != 0;
+        }
+    }
+
     static Float number(String reply, String pid) {
-        int[] v = parse(reply, pid, pid.equals("0C") ? 2 : 1);
+        int[] v = parse(reply, pid, "0C 10 44 5E".contains(pid) ? 2 : 1);
         if (v == null) return null;
         switch (pid) {
             case "0C": return (v[0] * 256 + v[1]) / 4f;
-            case "05": return v[0] - 40f;
+            case "05": case "0F": return v[0] - 40f;
+            case "0B": case "0D": return (float) v[0];
+            case "0E": return v[0] / 2f - 64;
+            case "06": case "07": return (v[0] - 128) * 100 / 128f;
+            case "10": return (v[0] * 256 + v[1]) / 100f;
+            case "14": case "15": return v[0] / 200f;
+            case "44": return (v[0] * 256 + v[1]) * 2 / 65536f;
+            case "5E": return (v[0] * 256 + v[1]) / 20f;
             default: return v[0] * 100 / 255f;
         }
     }
