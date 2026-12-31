@@ -7,8 +7,8 @@ android {
         applicationId 'com.jazzhome.launcher'
         minSdk 26
         targetSdk 33
-        versionCode 8
-        versionName '1.7'
+        versionCode 9
+        versionName '1.8'
     }
     // The signing key is not in git. Without key/ the release APK is built unsigned.
     def signing = rootProject.file('key/signing.properties')

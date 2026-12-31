@@ -169,7 +169,7 @@ public class NewIn14Test {
             assertNull(Obd.rpm());
             assertEquals(Obd.Phase.OFF, Obd.state);
         }
-        for (String q : asked) assertTrue(q, q.startsWith("AT") || q.startsWith("01")); // it only ever reads
+        for (String q : asked) assertTrue(q, q.startsWith("AT") || q.startsWith("01") || q.startsWith("222")); // it only ever reads
     }
 
     private interface Check { boolean ok(); }

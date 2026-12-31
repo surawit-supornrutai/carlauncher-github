@@ -99,19 +99,22 @@ public class NewIn17Test {
         a.dials(false);
         try (Reader r = new Reader(full())) {
             pass(600);
-            assertEquals(Dial.RPM, dials(a).shown().get(0));
+            assertEquals(java.util.Arrays.asList(Dial.MIX, Dial.WATER, Dial.INTAKE, Dial.RADIATOR, Dial.CVT, Dial.VOLT), dials(a).shown());
             assertTrue(visible(a, "เกจทั้งหมด"));
             waitFor(() -> { for (Dial d : dials(a).shown()) if (d.value() == null) return false; return true; });
+            assertEquals(14.6f, Dial.MIX.value(), .05f);
+            assertEquals(71f, Dial.RADIATOR.value(), 0);
+            assertEquals(46f, Dial.CVT.value(), 0);
             assertEquals(2f, Dial.RPM.value(), 0);
             assertEquals(90f, Dial.WATER.value(), 0);
             assertEquals(14.2f, Dial.VOLT.value(), 0);
             assertEquals(35f, Dial.INTAKE.value(), 0);
-            assertEquals(15f, Dial.ECONOMY.value(), .01f); // 60 km/h at 4 litres an hour
             shoot(a, "dials-obd");
             press(a, "เกจทั้งหมด");
             assertEquals(Dial.SMALL, dials(a).shown().size());
             assertFalse(dials(a).shown().contains(Dial.OXYGEN)); // this car has none, so there is no empty gauge
             waitFor(() -> { for (Dial d : dials(a).shown()) if (d.value() == null) return false; return true; });
+            assertEquals(15f, Dial.ECONOMY.value(), .01f); // 60 km/h at 4 litres an hour
             shoot(a, "dials-all");
             press(a, "สี");
             shoot(a, "dials-all-red");
@@ -124,7 +127,43 @@ public class NewIn17Test {
             assertEquals(Dial.SPEED, dials(a).shown().get(0));
             touch(dials(a), 0); // still can be changed when the reader has gone
             assertTrue(visible(a, "เปลี่ยน “ความเร็ว” เป็น"));
-            for (String q : r.asked) assertTrue(q, q.startsWith("AT") || q.startsWith("01")); // it only ever reads
+            for (String q : r.asked) assertTrue(q, q.startsWith("AT") || q.startsWith("01") || q.equals("222301") || q.equals("222201")); // it only ever reads
+        }
+    }
+
+    @Test public void aCarWithoutAGearboxAnswerHasNoSuchGauge() throws Exception {
+        Map<String, String> car = full();
+        car.put("222301", "7F2231");
+        try (Reader r = new Reader(car)) {
+            assertFalse(Dial.all().contains(Dial.CVT));
+            assertEquals(6, Dial.big(app).size());
+            waitFor(() -> Obd.rpm() != null); // and the rest still works
+            assertTrue(r.asked.contains("ATSHDB33F1"));
+        }
+        car.put("222201", GEARBOX.replace("622301", "622201")); // an older Honda: the gearbox computer tells it
+        try (Reader r = new Reader(car)) {
+            waitFor(() -> Obd.get(Obd.CVT) != null);
+            assertEquals(46f, Obd.get(Obd.CVT), 0);
+            assertTrue(r.asked.contains("ATSHDA1DF1"));
+        }
+        car.put("ATDPN", "A6");
+        try (Reader r = new Reader(car)) { waitFor(() -> Obd.rpm() != null); assertFalse(r.asked.contains("222301")); } // not a car with such addresses
+    }
+
+    /** The questions a Fit GK of 2018 and 2019 knows, by OBDb/Honda-Fit: water and intake air only in the new way. */
+    @Test public void aJazzGkFillsAllSixGauges() throws Exception {
+        Map<String, String> car = full();
+        car.put("0100", "4100963CA813"); car.put("0120", "4120B07FE011"); car.put("0140", "41407ED08401"); car.put("0160", "416007900000");
+        car.remove("0105"); car.remove("010F");
+        car.put("0168", "009\r0:416803552E00\r1:00000055555555");
+        try (Reader r = new Reader(car)) {
+            assertEquals(java.util.Arrays.asList(Dial.MIX, Dial.WATER, Dial.INTAKE, Dial.RADIATOR, Dial.CVT, Dial.VOLT), Dial.big(app));
+            Obd.want(Obd.MIX, Obd.WATER, Obd.INTAKE, Obd.RADIATOR, Obd.CVT, Obd.VOLT);
+            for (Dial d : Dial.big(app)) waitFor(() -> d.value() != null);
+            assertEquals(82f, Dial.WATER.value(), 0);
+            assertEquals(45f, Dial.INTAKE.value(), 0);
+            assertEquals(71f, Dial.RADIATOR.value(), 0);
+            assertFalse(r.asked.contains("0105"));
         }
     }
 
@@ -273,10 +312,14 @@ public class NewIn17Test {
         }
     }
 
+    /** As a real Fit of 2019 answered (OBDb/Honda-Fit), at 46 degrees. */
+    private static final String GEARBOX = "027\r0:6223019E7FEF\r1:60000000031F00\r2:0000000B265200\r3:3119247C442B00\r4:645D568D008446\r5:00000000005555";
+
     /** What a car answers that knows nearly everything, but has no simple oxygen sensor. */
     private static Map<String, String> full() {
         Map<String, String> m = new HashMap<>();
-        m.put("0100", "41001E3F8001"); m.put("0120", "412000000001"); m.put("0140", "414010000004");
+        m.put("0100", "41001E3F8001"); m.put("0120", "412010000001"); m.put("0140", "414010000005"); m.put("0160", "416002000000");
+        m.put("0124", "41247F1E6000"); m.put("0167", "4167037A6F"); m.put("ATDPN", "A7"); m.put("222301", GEARBOX);
         m.put("010C", "410C1F40"); m.put("0105", "410582"); m.put("0104", "410440"); m.put("010F", "410F4B"); m.put("0111", "411128");
         m.put("010E", "410E98"); m.put("0106", "410683"); m.put("0107", "41077E"); m.put("010B", "410B28"); m.put("0144", "41448000");
         m.put("015E", "415E0050"); m.put("0110", "41100200"); m.put("010D", "410D3C"); m.put("ATRV", "14.2V"); m.put("ATZ", "ELM327 v1.5");
@@ -310,7 +353,7 @@ public class NewIn17Test {
             });
             waitFor(() -> Obd.state == Obd.Phase.READY);
         }
-        @Override public void close() throws Exception { Obd.stop(); server.close(); }
+        @Override public void close() throws Exception { Obd.want(); Obd.stop(); server.close(); }
     }
 
     private interface Check { boolean ok(); }

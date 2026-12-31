@@ -1392,7 +1392,7 @@ public class MainActivity extends Activity {
         option(list, "ตั้งค่าของเครื่อง", "Wi-Fi, Bluetooth, เสียง", v -> open(new Intent(Settings.ACTION_SETTINGS)));
 
         TextView about = text(26, DIM, false);
-        about.setText("Jazz Home " + Update.mine(this) + " · อากาศและฝุ่น: Open-Meteo.com (ค่าจากแบบจำลอง ไม่ใช่สถานีวัด)\nส่งตำแหน่งแบบปัดเศษราว 11 กม. ให้ Open-Meteo เท่านั้น ข้อมูลทริปอยู่ในเครื่อง · ไม่เกี่ยวข้องกับ Honda");
+        about.setText("Jazz Home " + Update.mine(this) + " · อากาศและฝุ่น: Open-Meteo.com (ค่าจากแบบจำลอง ไม่ใช่สถานีวัด) · ตำแหน่งค่าน้ำมันเกียร์: OBDb (CC BY-SA 4.0)\nส่งตำแหน่งแบบปัดเศษราว 11 กม. ให้ Open-Meteo เท่านั้น ข้อมูลทริปอยู่ในเครื่อง · ไม่เกี่ยวข้องกับ Honda");
         about.setPadding(px(36), px(30), px(36), 0);
         list.addView(about);
     }

@@ -43,3 +43,5 @@ gradle :app:testReleaseUnitTest :app:assembleRelease
 ## ข้อมูลจาก
 
 อากาศและฝุ่น: Open-Meteo.com (CC BY 4.0)
+
+ตำแหน่งค่าน้ำมันเกียร์ CVT ของ Honda: [OBDb/Honda-Fit](https://github.com/OBDb/Honda-Fit) (CC BY-SA 4.0)

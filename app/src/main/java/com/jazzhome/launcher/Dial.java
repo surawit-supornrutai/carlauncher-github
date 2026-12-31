@@ -11,6 +11,9 @@ enum Dial {
     RPM("รอบเครื่อง", "x1000 rpm", "%.1f", 0, 8, 1, Obd.RPM),
     WATER("น้ำหล่อเย็น", "°C", "%.0f", 40, 130, 15, Obd.WATER),
     VOLT("แบตเตอรี่", "โวลต์", "%.1f", 11, 16, 1, Obd.VOLT),
+    CVT("น้ำมันเกียร์ CVT", "°C", "%.0f", 0, 150, 25, Obd.CVT),
+    MIX("อากาศต่อน้ำมัน", "A/F", "%.1f", 8, 22, 2, Obd.MIX),
+    RADIATOR("น้ำออกหม้อน้ำ", "°C", "%.0f", 0, 125, 25, Obd.RADIATOR),
     LOAD("โหลดเครื่องยนต์", "%", "%.0f", 0, 100, 20, Obd.LOAD),
     INTAKE("อากาศเข้าเครื่อง", "°C", "%.0f", 0, 100, 20, Obd.INTAKE),
     ECONOMY("สิ้นเปลืองขณะนี้", "กม./ลิตร", "%.1f", 0, 30, 5, Obd.FUEL, Obd.AIR, Obd.SPEED),
@@ -22,6 +25,8 @@ enum Dial {
     LAMBDA("ส่วนผสมที่สั่ง", "แลมบ์ดา", "%.2f", .6f, 1.4f, .2f, Obd.LAMBDA),
     OXYGEN("ออกซิเจนเซ็นเซอร์", "โวลต์", "%.2f", 0, 1, .2f, Obd.OXYGEN),
     FUEL("ใช้น้ำมัน", "ลิตร/ชม.", "%.1f", 0, 20, 5, Obd.FUEL, Obd.AIR),
+    CATALYST("แคตตาไลติก", "°C", "%.0f", 0, 1000, 200, Obd.CATALYST),
+    OUTSIDE("อากาศนอกรถ", "°C", "%.0f", 0, 60, 10, Obd.OUTSIDE),
     // from GPS, always there
     SPEED("ความเร็ว", "กม./ชม.", "%.0f", 0, 180, 20),
     FORCE("แรง G", "G", "%.2f", 0, 1, .2f),
@@ -31,6 +36,8 @@ enum Dial {
     HEADING("ทิศ", "", "%.0f°", 0, 360, 60);
 
     static final int BIG = 6, SMALL = 15;
+    /** The same six as the owner's own gauge in the car; what a car does not tell is filled up with the others. */
+    private static final Dial[] FIRST = { MIX, WATER, INTAKE, RADIATOR, CVT, VOLT };
     private static final Dial[] GPS = { SPEED, FORCE, AVERAGE, TOP, HEIGHT, HEADING };
     private static final String[] POINTS = { "เหนือ", "ตะวันออกเฉียงเหนือ", "ตะวันออก", "ตะวันออกเฉียงใต้", "ใต้", "ตะวันตกเฉียงใต้", "ตะวันตก", "ตะวันตกเฉียงเหนือ" };
 
@@ -56,6 +63,7 @@ enum Dial {
         switch (this) {
             case RPM: { Float r = Obd.rpm(); return r == null ? null : r / 1000; }
             case FUEL: return Obd.fuel();
+            case MIX: { Float l = Obd.get(Obd.MIX); return l == null ? null : (Float) (l * 14.7f); }
             case ECONOMY: {
                 Float f = Obd.fuel(), v = Obd.get(Obd.SPEED);
                 if (v == null && fix && Drive.last.hasSpeed()) v = Drive.last.getSpeed() * 3.6f;
@@ -90,6 +98,7 @@ enum Dial {
         for (String s : Prefs.of(c).getString(key(), "").split(",")) {
             try { Dial d = valueOf(s); if (!out.contains(d) && out.size() < BIG) out.add(d); } catch (IllegalArgumentException ignored) { } // from another version
         }
+        if (withEngine()) for (Dial d : FIRST) if (out.size() < BIG && !out.contains(d) && d.known()) out.add(d);
         for (Dial d : withEngine() ? values() : GPS) if (out.size() < BIG && !out.contains(d) && d.known()) out.add(d);
         spare.removeAll(out);
         for (int i = 0; i < out.size(); i++) if (!out.get(i).known()) out.set(i, spare.isEmpty() ? GPS[i] : spare.remove(0));
@@ -106,6 +115,7 @@ enum Dial {
     /** Two for the home screen, where only the engine's main values are asked for and the speed is shown already. */
     static List<Dial> brief(Context c) {
         List<Dial> out = new ArrayList<>();
+        if (withEngine() && !Prefs.of(c).contains(key())) { out.add(RPM); out.add(WATER); return out; }
         for (Dial d : big(c)) if (out.size() < 2 && d != SPEED && (!d.engine() || d == RPM || d == WATER || d == VOLT || d == LOAD)) out.add(d);
         for (Dial d : new Dial[] { AVERAGE, FORCE }) if (out.size() < 2 && !out.contains(d)) out.add(d);
         return out;

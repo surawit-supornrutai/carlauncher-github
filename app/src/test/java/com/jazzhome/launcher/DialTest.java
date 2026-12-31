@@ -34,6 +34,38 @@ public class DialTest {
         assertNull(Obd.number("NO DATA", "0F"));
     }
 
+    @Test public void readsTheSameValuesAsTheGaugeInTheCar() {
+        assertEquals(1f, Obd.number("412480006000", "24"), 0);
+        assertEquals(1f, Obd.number("413480008000", "34"), 0);
+        assertEquals(82f, Obd.number("4167037A6F", "67"), 0);
+        assertEquals(71f, Obd.radiator("4167037A6F"), 0);
+        assertNull(Obd.radiator("4167017A00")); // only one sensor
+        assertEquals(5f, Obd.number("009\r0:416803 2D 2E 00\r1:00000055555555", "68"), 0); // a real CR-V
+        assertEquals(400f, Obd.number("413C1130", "3C"), .01f);
+        assertEquals(33f, Obd.number("414649", "46"), 0);
+    }
+
+    private static Float fluid(String reply) { return Obd.fluid(reply, "222201"); }
+
+    /** Answers of real cars, collected by OBDb/Honda-Fit. */
+    @Test public void readsTheGearboxOfRealCars() {
+        assertEquals(69f, Obd.fluid("027\r0:6223019E7FEF\r1:60000000031F00\r2:0000000B265200\r3:3119247C442B00\r4:64386D8D008446\r5:00000000005555", "222301"), 0); // Fit 2019, warm
+        assertEquals(14f, Obd.fluid("027\r0:6223019E7FEF\r1:60000000032C00\r2:000000102A5400\r3:31194066462D00\r4:63A5368F00AE35\r5:00000000005555", "222301"), 0); // Fit 2018, cold
+        assertEquals(29f, Obd.fluid("027\r0:622201FFFFFF\r1:8000000002F900\r2:00029F08245000\r3:31192F72321F92\r4:6381458E000000\r5:00000000005555", "222201"), 0); // Fit 2013
+    }
+
+    @Test public void gearboxAnswerMustBeWhole() {
+        String good = "024\r0:622201000000\r1:00000000000000\r2:00000000000000\r3:00000000000000\r4:00005600000000\r5:00000000000000\r\r";
+        assertEquals(46f, fluid(good), 0);
+        assertEquals(46f, fluid(good.replace("0:622201", "0: 62 22 01 ")), 0);
+        assertNull(fluid(good.replace("2:00000000000000\r", ""))); // a line is missing
+        assertNull(fluid(good.replace("3:", "2:")));
+        assertNull(fluid(good.replace("0:622201", "0:622203")));
+        assertNull(fluid(good.replace("4:00005600", "4:0000FF00")));
+        assertNull(fluid("012\r" + good)); // two answers in one
+        assertNull(fluid("7F2231")); assertNull(fluid("NO DATA")); assertNull(fluid(""));
+    }
+
     @Test public void learnsWhatTheCarTellsFromEveryComputer() {
         boolean[] c = new boolean[256];
         Obd.mark(c, 0, "410080000000\r410000000001\r\r", "00");
