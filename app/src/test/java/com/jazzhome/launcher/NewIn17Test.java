@@ -99,11 +99,11 @@ public class NewIn17Test {
         a.dials(false);
         try (Reader r = new Reader(full())) {
             pass(600);
-            assertEquals(java.util.Arrays.asList(Dial.MIX, Dial.WATER, Dial.INTAKE, Dial.RADIATOR, Dial.CVT, Dial.VOLT), dials(a).shown());
+            assertEquals(java.util.Arrays.asList(Dial.MIX, Dial.WATER, Dial.INTAKE, Dial.CATALYST, Dial.CVT, Dial.VOLT), dials(a).shown());
             assertTrue(visible(a, "เกจทั้งหมด"));
             waitFor(() -> { for (Dial d : dials(a).shown()) if (d.value() == null) return false; return true; });
             assertEquals(14.6f, Dial.MIX.value(), .05f);
-            assertEquals(71f, Dial.RADIATOR.value(), 0);
+            assertEquals(400f, Dial.CATALYST.value(), .1f);
             assertEquals(46f, Dial.CVT.value(), 0);
             assertEquals(2f, Dial.RPM.value(), 0);
             assertEquals(90f, Dial.WATER.value(), 0);
@@ -128,6 +128,14 @@ public class NewIn17Test {
             touch(dials(a), 0); // still can be changed when the reader has gone
             assertTrue(visible(a, "เปลี่ยน “ความเร็ว” เป็น"));
             for (String q : r.asked) assertTrue(q, q.startsWith("AT") || q.startsWith("01") || q.equals("222301") || q.equals("222201")); // it only ever reads
+        }
+    }
+
+    @Test public void aCarWithoutExhaustHeatShowsTheRadiator() throws Exception {
+        Map<String, String> car = full();
+        car.put("0120", "412010000001");
+        try (Reader r = new Reader(car)) {
+            assertEquals(java.util.Arrays.asList(Dial.MIX, Dial.WATER, Dial.INTAKE, Dial.CVT, Dial.VOLT, Dial.RADIATOR), Dial.big(app));
         }
     }
 
@@ -157,12 +165,12 @@ public class NewIn17Test {
         car.remove("0105"); car.remove("010F");
         car.put("0168", "009\r0:416803552E00\r1:00000055555555");
         try (Reader r = new Reader(car)) {
-            assertEquals(java.util.Arrays.asList(Dial.MIX, Dial.WATER, Dial.INTAKE, Dial.RADIATOR, Dial.CVT, Dial.VOLT), Dial.big(app));
-            Obd.want(Obd.MIX, Obd.WATER, Obd.INTAKE, Obd.RADIATOR, Obd.CVT, Obd.VOLT);
+            assertEquals(java.util.Arrays.asList(Dial.MIX, Dial.WATER, Dial.INTAKE, Dial.CATALYST, Dial.CVT, Dial.VOLT), Dial.big(app));
+            Obd.want(Obd.MIX, Obd.WATER, Obd.INTAKE, Obd.CATALYST, Obd.CVT, Obd.VOLT);
             for (Dial d : Dial.big(app)) waitFor(() -> d.value() != null);
             assertEquals(82f, Dial.WATER.value(), 0);
             assertEquals(45f, Dial.INTAKE.value(), 0);
-            assertEquals(71f, Dial.RADIATOR.value(), 0);
+            assertEquals(400f, Dial.CATALYST.value(), .1f);
             assertFalse(r.asked.contains("0105"));
         }
     }
@@ -318,8 +326,8 @@ public class NewIn17Test {
     /** What a car answers that knows nearly everything, but has no simple oxygen sensor. */
     private static Map<String, String> full() {
         Map<String, String> m = new HashMap<>();
-        m.put("0100", "41001E3F8001"); m.put("0120", "412010000001"); m.put("0140", "414010000005"); m.put("0160", "416002000000");
-        m.put("0124", "41247F1E6000"); m.put("0167", "4167037A6F"); m.put("ATDPN", "A7"); m.put("222301", GEARBOX);
+        m.put("0100", "41001E3F8001"); m.put("0120", "412010000011"); m.put("0140", "414010000005"); m.put("0160", "416002000000");
+        m.put("0124", "41247F1E6000"); m.put("0167", "4167037A6F"); m.put("013C", "413C1130"); m.put("ATDPN", "A7"); m.put("222301", GEARBOX);
         m.put("010C", "410C1F40"); m.put("0105", "410582"); m.put("0104", "410440"); m.put("010F", "410F4B"); m.put("0111", "411128");
         m.put("010E", "410E98"); m.put("0106", "410683"); m.put("0107", "41077E"); m.put("010B", "410B28"); m.put("0144", "41448000");
         m.put("015E", "415E0050"); m.put("0110", "41100200"); m.put("010D", "410D3C"); m.put("ATRV", "14.2V"); m.put("ATZ", "ELM327 v1.5");

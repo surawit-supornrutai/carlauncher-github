@@ -25,7 +25,7 @@ enum Dial {
     LAMBDA("ส่วนผสมที่สั่ง", "แลมบ์ดา", "%.2f", .6f, 1.4f, .2f, Obd.LAMBDA),
     OXYGEN("ออกซิเจนเซ็นเซอร์", "โวลต์", "%.2f", 0, 1, .2f, Obd.OXYGEN),
     FUEL("ใช้น้ำมัน", "ลิตร/ชม.", "%.1f", 0, 20, 5, Obd.FUEL, Obd.AIR),
-    CATALYST("แคตตาไลติก", "°C", "%.0f", 0, 1000, 200, Obd.CATALYST),
+    CATALYST("ความร้อนท่อ (แคต)", "°C", "%.0f", 0, 1000, 200, Obd.CATALYST),
     OUTSIDE("อากาศนอกรถ", "°C", "%.0f", 0, 60, 10, Obd.OUTSIDE),
     // from GPS, always there
     SPEED("ความเร็ว", "กม./ชม.", "%.0f", 0, 180, 20),
@@ -37,7 +37,7 @@ enum Dial {
 
     static final int BIG = 6, SMALL = 15;
     /** The same six as the owner's own gauge in the car; what a car does not tell is filled up with the others. */
-    private static final Dial[] FIRST = { MIX, WATER, INTAKE, RADIATOR, CVT, VOLT };
+    private static final Dial[] FIRST = { MIX, WATER, INTAKE, CATALYST, CVT, VOLT, RADIATOR };
     private static final Dial[] GPS = { SPEED, FORCE, AVERAGE, TOP, HEIGHT, HEADING };
     private static final String[] POINTS = { "เหนือ", "ตะวันออกเฉียงเหนือ", "ตะวันออก", "ตะวันออกเฉียงใต้", "ใต้", "ตะวันตกเฉียงใต้", "ตะวันตก", "ตะวันตกเฉียงเหนือ" };
 
