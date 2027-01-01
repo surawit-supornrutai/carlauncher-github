@@ -958,7 +958,8 @@ public class MainActivity extends Activity {
 
     private void startObd() {
         String which = Prefs.obd(this);
-        if (which.equals("wifi")) Obd.start(Obd.wifi(getApplicationContext()));
+        if (which.equals("usb")) Obd.start(Usb.door(getApplicationContext()));
+        else if (which.equals("wifi")) Obd.start(Obd.wifi(getApplicationContext()));
         else if (!which.isEmpty() && mayBluetooth()) Obd.start(Obd.bluetooth(getApplicationContext(), which));
     }
 
@@ -1002,9 +1003,14 @@ public class MainActivity extends Activity {
             }
             option(list, "จับคู่ตัวอ่านใหม่", "เปิดหน้าบลูทูธของเครื่อง รหัสมักเป็น 1234 หรือ 0000 แล้วกลับมาเลือกที่นี่", v -> open(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));
         } catch (SecurityException e) { empty(list, "เครื่องไม่ให้ใช้บลูทูธ"); }
+        android.hardware.usb.UsbDevice cable = Usb.find(this);
+        option(list, "ตัวอ่านแบบสาย USB" + (now.equals("usb") ? " ✓" : ""), cable == null ? "ยังไม่พบสาย เสียบแล้วเปิดหน้านี้ใหม่ (ชิป FTDI, CH340 หรือ CP2102)" : Usb.allowed(this, cable) ? "พบสายแล้ว" : "พบสายแล้ว แตะเพื่ออนุญาต แล้วติ๊กให้ใช้ทุกครั้ง", v -> {
+            if (cable != null && !Usb.allowed(this, cable)) Usb.ask(this, cable);
+            pickObd("usb");
+        });
         option(list, "ตัวอ่านแบบ Wi-Fi" + (now.equals("wifi") ? " ✓" : ""), "ต่อ Wi-Fi ของตัวอ่านก่อน (192.168.0.10) ระหว่างนั้นจออาจไม่มีเน็ต", v -> pickObd("wifi"));
         if (!now.isEmpty()) option(list, "เลิกใช้ตัวอ่าน", "กลับไปใช้ GPS อย่างเดียว", v -> pickObd(""));
-        empty(list, "ใช้ตัวอ่าน ELM327 แบบ Bluetooth ธรรมดา (Classic) ไม่รองรับแบบ BLE แอปถามค่าอย่างเดียว ไม่ลบโค้ดหรือสั่งงานรถ ถ้าจอดหลายวันควรถอดตัวอ่านออก");
+        empty(list, "ใช้ตัวอ่าน ELM327 แบบสาย USB, Wi-Fi หรือ Bluetooth ธรรมดา (Classic) ไม่รองรับแบบ BLE แอปถามค่าอย่างเดียว ไม่ลบโค้ดหรือสั่งงานรถ ถ้าจอดหลายวันควรถอดตัวอ่านออก");
         refresh();
     }
 
@@ -1016,17 +1022,37 @@ public class MainActivity extends Activity {
         TextView[] unit = record(list, "จอ");
         unit[0].setText(android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + " · " + android.os.Build.HARDWARE + " · Android " + android.os.Build.VERSION.RELEASE + " (API " + android.os.Build.VERSION.SDK_INT + ")");
         StringBuilder found = new StringBuilder();
-        for (String p : new String[] { CarData.PACKAGE, "com.syu.ms", "com.syu.canbus", "com.microntek.canbus", "com.microntek.controlinfo", "com.ts.MainUI", "com.ts.can", "com.tw.carinfoservice", "com.xygala.canbus", "com.zjinnova.zlink" })
+        for (String p : new String[] { CarData.PACKAGE, Unit.PACKAGE, "com.syu.ms", "com.syu.canbus", "com.microntek.canbus", "com.microntek.controlinfo", "com.ts.MainUI", "com.ts.can", "com.tw.carinfoservice", "com.xygala.canbus", "com.zjinnova.zlink" })
             if (installed(p)) found.append(found.length() == 0 ? "" : ", ").append(p);
         record(list, "ระบบข้อมูลรถที่พบ")[0].setText(found.length() == 0 ? "ไม่พบตัวที่รู้จัก" : found);
-        record(list, "รหัสกล่อง CANBUS")[0].setText(CarData.box(this) == 0 ? "ไม่มี" : String.format(Locale.US, "0x%08X%s", CarData.box(this), CarData.known(this) ? " (รองรับ)" : " (ยังไม่รองรับ)"));
-        TextView[] state = record(list, "ค่าจากรถ");
-        live.add(() -> put(state[0], !CarData.known(this) ? "อ่านไม่ได้ในจอนี้" : !car.connected() ? "กำลังเชื่อมต่อ" : car.trip < 0 && car.average < 0 ? "เชื่อมต่อแล้ว รอค่าจากรถ"
-            : "ทริป A " + (car.trip > 0 ? far(car.trip) : "-") + " · เฉลี่ย " + (car.average > 0 ? String.format(Locale.US, "%.1f กม./ลิตร", car.average) : "-")));
+        if (Unit.here(this)) unitInfo(list);
+        else {
+            record(list, "รหัสกล่อง CANBUS")[0].setText(CarData.box(this) == 0 ? "ไม่มี" : String.format(Locale.US, "0x%08X%s", CarData.box(this), CarData.known(this) ? " (รองรับ)" : " (ยังไม่รองรับ)"));
+            TextView[] state = record(list, "ค่าจากรถ");
+            live.add(() -> put(state[0], !CarData.known(this) ? "อ่านไม่ได้ในจอนี้" : !car.connected() ? "กำลังเชื่อมต่อ" : car.trip < 0 && car.average < 0 ? "เชื่อมต่อแล้ว รอค่าจากรถ"
+                : "ทริป A " + (car.trip > 0 ? far(car.trip) : "-") + " · เฉลี่ย " + (car.average > 0 ? String.format(Locale.US, "%.1f กม./ลิตร", car.average) : "-")));
+        }
         TextView[] gps = record(list, "GPS");
         live.add(() -> put(gps[0], Drive.fresh() ? String.format(Locale.US, "มีสัญญาณ คลาดเคลื่อน ±%.0f เมตร", Drive.last.getAccuracy()) : gpsNote()));
         empty(list, "ถ่ายรูปหน้านี้ส่งมา เพื่อดูว่าจอนี้อ่านค่าอะไรจากรถได้ หน้านี้อ่านอย่างเดียว ไม่ส่งคำสั่งไปที่รถ");
         refresh();
+    }
+
+    /** What the unit's own car app passes on, as it comes in: open a door or turn the fan to see it change. */
+    private void unitInfo(LinearLayout list) {
+        Unit.listen(this);
+        boolean listed = Unit.listed(this);
+        TextView[] news = record(list, "ข้อมูลจากจอ"), doors = record(list, "ประตู"), air = record(list, "แอร์"), body = record(list, "ตัวรถ"), raw = record(list, "ข้อมูลดิบ");
+        live.add(() -> {
+            put(news[0], Unit.news() + (listed ? " · ลงชื่อรับแล้ว" : " · ยังไม่ได้ลงชื่อรับ") + (Unit.reverse == null ? "" : Unit.reverse ? " · เกียร์ถอย" : " · ไม่ได้ถอย"));
+            put(doors[0], Unit.doors());
+            put(air[0], Unit.air());
+            put(body[0], Unit.body());
+            put(raw[0], Unit.raw());
+        });
+        if (listed) return;
+        if (Unit.mayJoin(this)) option(list, "ลงชื่อรับข้อมูลจากจอ", "เพิ่มแอปนี้ในรายชื่อที่จอส่งข้อมูลรถให้", v -> { if (!Unit.join(this)) toast("จอไม่ยอมให้ลงชื่อ"); again(() -> { carInfo(); back = this::settings; }); });
+        else empty(list, "ถ้าเปิดประตูแล้วข้างบนยังเป็น -- ต้องให้สิทธิ์จากคอม 1 ครั้ง ด้วยคำสั่ง\nadb shell pm grant " + getPackageName() + " android.permission.WRITE_SECURE_SETTINGS\nแล้วเปิดหน้านี้ใหม่");
     }
 
     private boolean installed(String p) {
@@ -1388,11 +1414,11 @@ public class MainActivity extends Activity {
         option(list, "คืนค่าปุ่มลัด", "ให้ปุ่มด้านล่างกลับไปเป็นแบบแรก", v -> { for (Shortcut s : Shortcut.ALL) s.pick(this, null); Shortcut.LEFT.pick(this, null); Shortcut.RIGHT.pick(this, null); build(); toast("คืนค่าแล้ว"); });
         option(list, "ตรวจข้อมูลรถ", "ดูว่าจอนี้อ่านค่าอะไรจากรถได้", v -> { carInfo(); back = this::settings; });
         option(list, "อัปเดต", "ใช้อยู่รุ่น " + Update.mine(this), v -> { updates(); back = this::settings; });
-        option(list, "สัญญาอนุญาต", "ส่วนที่นำมาจาก CarOps (MIT)", v -> licences());
+        option(list, "สัญญาอนุญาต", "CarOps และ usb-serial-for-android (MIT)", v -> licences());
         option(list, "ตั้งค่าของเครื่อง", "Wi-Fi, Bluetooth, เสียง", v -> open(new Intent(Settings.ACTION_SETTINGS)));
 
         TextView about = text(26, DIM, false);
-        about.setText("Jazz Home " + Update.mine(this) + " · อากาศและฝุ่น: Open-Meteo.com (ค่าจากแบบจำลอง ไม่ใช่สถานีวัด) · ตำแหน่งค่าน้ำมันเกียร์: OBDb (CC BY-SA 4.0)\nส่งตำแหน่งแบบปัดเศษราว 11 กม. ให้ Open-Meteo เท่านั้น ข้อมูลทริปอยู่ในเครื่อง · ไม่เกี่ยวข้องกับ Honda");
+        about.setText("Jazz Home " + Update.mine(this) + " · อากาศและฝุ่น: Open-Meteo.com (ค่าจากแบบจำลอง ไม่ใช่สถานีวัด) · ตำแหน่งค่าน้ำมันเกียร์: OBDb (CC BY-SA 4.0) · วิธีรับข้อมูลจากจอ QF: เรียนรู้จาก Dashwheel\nส่งตำแหน่งแบบปัดเศษราว 11 กม. ให้ Open-Meteo เท่านั้น ข้อมูลทริปอยู่ในเครื่อง · ไม่เกี่ยวข้องกับ Honda");
         about.setPadding(px(36), px(30), px(36), 0);
         list.addView(about);
     }

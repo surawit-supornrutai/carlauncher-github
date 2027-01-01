@@ -24,7 +24,7 @@ import java.util.UUID;
  */
 final class Obd {
     enum Phase { OFF, CONNECTING, NO_READER, NO_CAR, READY }
-    interface Door { Link open(Worker w) throws IOException; }
+    interface Door { Link open(Worker w) throws IOException, InterruptedException; }
     static final class Link { InputStream in; OutputStream out; Link(InputStream in, OutputStream out) { this.in = in; this.out = out; } }
 
     /** Above this the lights are red. The Jazz GK 1.5 has its red line near here. */

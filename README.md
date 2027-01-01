@@ -45,3 +45,5 @@ gradle :app:testReleaseUnitTest :app:assembleRelease
 อากาศและฝุ่น: Open-Meteo.com (CC BY 4.0)
 
 ตำแหน่งค่าน้ำมันเกียร์ CVT ของ Honda: [OBDb/Honda-Fit](https://github.com/OBDb/Honda-Fit) (CC BY-SA 4.0)
+
+ค่าตั้งชิป USB: [usb-serial-for-android](https://github.com/mik3y/usb-serial-for-android) (MIT) · รูปแบบข้อมูลรถของจอ QF เรียนรู้จาก [Dashwheel](https://github.com/deviloufr-ai/Dashwheel) โค้ดเขียนเอง

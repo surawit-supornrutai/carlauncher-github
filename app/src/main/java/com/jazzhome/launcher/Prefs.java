@@ -17,7 +17,7 @@ final class Prefs {
         int h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
         return h < 6 || h >= 18;
     }
-    /** "" for none, "wifi", or the address of a paired Bluetooth reader. */
+    /** "" for none, "wifi", "usb", or the address of a paired Bluetooth reader. */
     static String obd(Context c) { return of(c).getString("obd", ""); }
     /** 0 clear, 1 medium, 2 nearly solid. */
     static int glass(Context c) { return of(c).getInt("glass", 1); }
